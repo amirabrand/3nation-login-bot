@@ -28,11 +28,11 @@
 │   ├── app.py           # Flask Web 控制台后端
 │   └── templates/
 │       └── index.html   # 登录 UI 页面
-├── config.json          # 运行配置 (账号/密码/坐标)
-├── config.example.json  # 配置模板
+├── config.example.json  # 配置模板 (仓库中唯一入库的配置文件, 不含凭据)
 ├── requirements.txt     # Python 依赖
 ├── install.sh           # Ubuntu 一键安装
 ├── run.sh               # 启动 Web 控制台
+├── config.json          # 本地运行配置 (install.sh 自动生成, 已 gitignore 不入库)
 └── screenshots/         # 运行过程截图 (自动生成, 已 gitignore)
 ```
 
@@ -48,7 +48,7 @@ chmod +x install.sh run.sh
 
 然后浏览器打开 **http://localhost:5000**（登录 UI）：
 
-1. 确认用户名/密码（首次使用请填写并保存）；
+1. 填写用户名/密码并保存（首次使用 `config.json` 为空模板，凭据只存在你自己电脑上）；
 2. 点击「开始登录」；
 3. 右侧实时查看运行日志与最新截图，结束后用 `screenshots/04_after_login.png` 确认是否成功进入游戏。
 
@@ -90,9 +90,10 @@ python bot.py --calibrate
 
 ## 安全提示
 
-- `config.json` 中保存了账号密码，请**保持仓库私有**，或改用环境变量 `T3N_USERNAME` / `T3N_PASSWORD`；
-- Web 控制台只监听 `127.0.0.1`，不要暴露到公网；
-- 建议不要把真实密码提交到公开仓库，必要时请及时修改密码。
+- `config.json`（含账号密码）已加入 `.gitignore`，**不会被提交到仓库**；仓库只保留不含凭据的 `config.example.json` 模板；
+- 也可改用环境变量 `T3N_USERNAME` / `T3N_PASSWORD`，账号密码完全不落盘；
+- ⚠️ 由于 `config.json` 曾短暂出现在本仓库的历史提交中（2026-12-04 约 14 分钟），**强烈建议尽快修改游戏账号密码**；
+- Web 控制台只监听 `127.0.0.1`，不要暴露到公网。
 
 ## 技术栈
 

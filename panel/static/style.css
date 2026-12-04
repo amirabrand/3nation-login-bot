@@ -238,3 +238,38 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 14px; }
   border-top: 1px solid var(--border); padding: 16px 0 26px;
   color: var(--muted); font-size: 12.5px; text-align: center;
 }
+
+/* ---------------- اجرای ربات ---------------- */
+.bot-status-line { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.bot-status-line .btn { min-width: 130px; }
+.bot-status-line .muted { font-size: 13px; }
+.bot-meta { font-size: 13px; margin: 10px 0 4px; }
+.bot-meta b { color: var(--text); }
+.log-box {
+  background: #0e1628;
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  direction: ltr;
+  text-align: left;
+  font-family: "Courier New", monospace;
+  font-size: 12.5px;
+  line-height: 1.55;
+  padding: 12px 14px;
+  height: 230px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  word-break: break-all;
+  margin: 12px 0;
+  color: #cfe3ff;
+}
+.shot-caption { font-size: 13px; margin-bottom: 8px; }
+.shot-frame {
+  width: 100%;
+  max-width: 860px;
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  background: #0e1628;
+  display: none;
+}
+.shot-frame.show { display: block; }
+.btn:disabled { opacity: .45; cursor: not-allowed; }

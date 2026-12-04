@@ -33,7 +33,8 @@ except ImportError:
 
 BASE_DIR = Path(__file__).resolve().parent
 CONFIG_PATH = BASE_DIR / "config.json"
-SCREENSHOT_DIR = BASE_DIR / "screenshots"
+# 截图目录: 可用环境变量 T3N_SHOT_DIR 重定向 (多用户面板按用户隔离截图)
+SCREENSHOT_DIR = Path(os.environ.get("T3N_SHOT_DIR", str(BASE_DIR / "screenshots")))
 
 DEFAULT_CONFIG = {
     "game_url": "https://3nation.ir/play/",

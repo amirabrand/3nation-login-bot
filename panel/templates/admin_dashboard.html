@@ -9,7 +9,34 @@
   <div class="stat danger"><div class="num">{{ stats['expired'] }}</div><div class="lbl">اشتراک منقضی</div></div>
   <div class="stat warn"><div class="num">{{ stats['pending'] }}</div><div class="lbl">سفارش در انتظار</div></div>
   <div class="stat info"><div class="num">{{ stats['revenue']|fa_price }}</div><div class="lbl">درآمد کل (تومان)</div></div>
+  <div class="stat"><div class="num">{{ bots_running }}</div><div class="lbl">ربات در حال اجرا</div></div>
 </div>
+
+{% if bots_running_users %}
+<div class="card">
+  <h2>ربات‌های در حال اجرا</h2>
+  <div class="tbl-wrap">
+    <table class="tbl">
+      <thead>
+        <tr><th>کاربر</th><th>وضعیت</th><th>عملیات</th></tr>
+      </thead>
+      <tbody>
+        {% for row in bots_running_users %}
+        <tr>
+          <td>{{ row['username'] }}</td>
+          <td><span class="badge badge-success">در حال اجرا</span></td>
+          <td>
+            <form method="post" action="{{ url_for('admin_bot_stop', uid=row['id']) }}">
+              <button class="btn btn-danger btn-sm">توقف ربات</button>
+            </form>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endif %}
 
 <div class="card">
   <div class="sub-head">

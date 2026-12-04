@@ -5,11 +5,16 @@
 <div class="grid grid-2">
   <div class="card">
     <h2>اکانت بازی</h2>
-    <p class="muted">نام کاربری اکانت ۳ناشن خود را ثبت کنید تا پشتیبانی، ربات را روی اکانت شما تنظیم کند. رمز اکانت بازی را در پنل وارد نکنید؛ فقط از طریق پشتیبانی هماهنگ کنید.</p>
+    <p class="muted">برای اجرای ربات از پنل، ربات باید با اکانت ۳ناشن شما وارد بازی شود. نام کاربری و رمز اکانت بازی را اینجا ثبت کنید.
+      رمز اکانت بازی فقط روی سرور خودتان ذخیره می‌شود، در هیچ جا نمایش داده نمی‌شود و اگر خالی بگذارید، رمز قبلی حفظ خواهد شد.</p>
     <form method="post" class="form">
       <div class="field">
         <label>نام کاربری اکانت بازی</label>
-        <input name="game_username" value="{{ u['game_username'] }}" placeholder="مثلاً: mygame123">
+        <input name="game_username" value="{{ u['game_username'] }}" placeholder="مثلاً: mygame123" autocomplete="off">
+      </div>
+      <div class="field">
+        <label>رمز اکانت بازی {% if u['game_password'] %}(ثبت شده — برای تغییر پر کنید){% else %}(برای اجرای ربات لازم است){% endif %}</label>
+        <input type="password" name="game_password" autocomplete="new-password" placeholder="{{ '••••••••' if u['game_password'] else '' }}">
       </div>
       <button class="btn btn-primary">ذخیره اکانت بازی</button>
     </form>

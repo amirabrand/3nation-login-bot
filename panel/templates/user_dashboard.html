@@ -21,7 +21,7 @@
       <p class="muted">هنوز اشتراک فعالی ندارید. برای استفاده از ربات، یکی از پلن‌ها را تهیه کنید.</p>
     {% endif %}
     {% if u['game_username'] %}
-      <div class="game-line muted">اکانت بازی متصل: <b>{{ u['game_username'] }}</b></div>
+      <div class="game-line muted">اکانت بازی متصل: <b class="ltr-inline">{{ u['game_username'] }}</b></div>
     {% endif %}
     <a class="btn btn-primary" href="{{ url_for('user_plans') }}">خرید / تمدید اشتراک</a>
   </div>
@@ -32,10 +32,46 @@
       <li>از بخش «خرید پلن»، پلن موردنظر را انتخاب و مبلغ را واریز کنید.</li>
       <li>کد پیگیری واریز را در فرم خرید ثبت کنید تا سفارش برای مدیر ارسال شود.</li>
       <li>پس از تایید مدیر، اشتراک شما فعال یا تمدید می‌شود.</li>
-      <li>در بخش «تنظیمات» نام کاربری اکانت بازی خود را ثبت کنید تا پشتیبانی ربات را برای شما تنظیم کند.</li>
+      <li>در بخش «تنظیمات» نام کاربری و رمز اکانت بازی ۳ناشن خود را ثبت کنید.</li>
+      <li>در کارت «اجرای ربات» دکمه «اجرای ربات» را بزنید و پیشرفت را همین‌جا ببینید.</li>
     </ol>
     <p class="muted">پشتیبانی تلگرام: <b class="ltr-inline">{{ settings['telegram_id'] }}</b></p>
   </div>
+</div>
+
+<div class="card" id="bot-card">
+  <div class="sub-head">
+    <h2>اجرای ربات</h2>
+    <span class="badge {{ 'badge-success' if bot_state['running'] else 'badge-muted' }}" id="bot-badge">
+      {{ 'در حال اجرا' if bot_state['running'] else 'متوقف' }}
+    </span>
+  </div>
+
+  {% if st != 'active' %}
+    <p class="muted">برای اجرای ربات باید اشتراک فعال داشته باشید.</p>
+    <a class="btn btn-primary" href="{{ url_for('user_plans') }}">تهیه اشتراک</a>
+  {% elif not has_game_creds %}
+    <p class="muted">برای اجرای ربات ابتدا باید نام کاربری و رمز اکانت بازی خود را در تنظیمات ثبت کنید.</p>
+    <a class="btn btn-primary" href="{{ url_for('user_settings') }}">ثبت اکانت بازی در تنظیمات</a>
+  {% else %}
+    <div class="bot-status-line">
+      <button class="btn btn-primary" id="btn-start" {{ 'disabled' if bot_state['running'] }}>اجرای ربات</button>
+      <button class="btn btn-danger" id="btn-stop" {{ '' if bot_state['running'] else 'disabled' }}>توقف ربات</button>
+      <span class="muted" id="bot-msg-line"></span>
+    </div>
+    <div class="bot-meta muted" id="bot-meta">
+      {% if bot_state['started'] %}
+        آخرین اجرا: <b>{{ bot_state['started_at']|fa_datetime }}</b>
+        {% if bot_state['exit_code'] is not none %} — کد خروج: {{ bot_state['exit_code'] }}{% endif %}
+      {% else %}
+        هنوز اجرایی ثبت نشده است.
+      {% endif %}
+    </div>
+    <pre class="log-box" id="bot-log">{% for line in bot_state['logs'] %}{{ line }}
+{% endfor %}</pre>
+    <div class="muted shot-caption">آخرین اسکرین‌شات اجرای ربات شما:</div>
+    <img id="bot-shot" class="shot-frame" alt="آخرین اسکرین‌شات ربات">
+  {% endif %}
 </div>
 
 <div class="card">
@@ -66,4 +102,75 @@
     <p class="muted">هنوز سفارشی ثبت نکرده‌اید.</p>
   {% endif %}
 </div>
+
+{% if st == 'active' and has_game_creds %}
+<script>
+(function () {
+  var btnStart = document.getElementById('btn-start');
+  var btnStop = document.getElementById('btn-stop');
+  var badge = document.getElementById('bot-badge');
+  var msgLine = document.getElementById('bot-msg-line');
+  var logBox = document.getElementById('bot-log');
+  var shot = document.getElementById('bot-shot');
+  var meta = document.getElementById('bot-meta');
+
+  function setMsg(text) { if (msgLine) msgLine.textContent = text || ''; }
+
+  async function fetchJson(url, opts) {
+    var r = await fetch(url, opts);
+    if (r.redirected) { window.location.reload(); return null; }
+    try { return await r.json(); } catch (e) { window.location.reload(); return null; }
+  }
+
+  function renderStatus(d) {
+    if (!d) return;
+    var running = d.running;
+    badge.textContent = running ? 'در حال اجرا' : 'متوقف';
+    badge.className = 'badge ' + (running ? 'badge-success' : 'badge-muted');
+    if (btnStart) btnStart.disabled = running;
+    if (btnStop) btnStop.disabled = !running;
+    if (meta && d.started_at) {
+      meta.textContent = 'آخرین اجرا: ' + d.started_at +
+        (d.exit_code !== null && d.exit_code !== undefined ? ' — کد خروج: ' + d.exit_code : '') +
+        (running ? ' — الان در حال اجراست' : '');
+    }
+    if (logBox && d.logs && d.logs.length) {
+      logBox.textContent = d.logs.join('\n');
+      logBox.scrollTop = logBox.scrollHeight;
+    }
+    if (running) {
+      if (!shot.classList.contains('show')) shot.classList.add('show');
+      shot.src = '/bot/screenshot/latest?t=' + Date.now();
+    } else if (d.started) {
+      if (!shot.classList.contains('show')) shot.classList.add('show');
+      shot.src = '/bot/screenshot/latest?t=' + Date.now();
+      shot.onerror = function () { shot.classList.remove('show'); };
+    }
+  }
+
+  async function refresh() { renderStatus(await fetchJson('/bot/status')); }
+
+  btnStart.addEventListener('click', async function () {
+    btnStart.disabled = true;
+    setMsg('در حال اجرا...');
+    var d = await fetchJson('/bot/start', { method: 'POST' });
+    if (d) setMsg(d.message);
+    refresh();
+  });
+
+  btnStop.addEventListener('click', async function () {
+    btnStop.disabled = true;
+    setMsg('در حال توقف...');
+    var d = await fetchJson('/bot/stop', { method: 'POST' });
+    if (d) setMsg(d.message);
+    refresh();
+  });
+
+  {% if bot_state['running'] or bot_state['started'] %}
+  refresh();
+  {% endif %}
+  setInterval(refresh, 3000);
+})();
+</script>
+{% endif %}
 {% endblock %}

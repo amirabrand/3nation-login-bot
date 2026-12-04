@@ -41,6 +41,16 @@
         </select>
       </div>
       <div class="field">
+        <label>نام کاربری اکانت بازی</label>
+        <input name="game_username" value="{{ user['game_username'] if user else '' }}" autocomplete="off">
+      </div>
+    </div>
+    <div class="form-row">
+      <div class="field">
+        <label>رمز اکانت بازی {% if user and user['game_password'] %}(ثبت شده — برای تغییر پر کنید){% endif %}</label>
+        <input type="password" name="game_password" autocomplete="new-password">
+      </div>
+      <div class="field">
         <label>یادداشت مدیر (داخلی)</label>
         <input name="note" value="{{ user['note'] if user else '' }}" placeholder="مثلاً: خرید نقدی، دوست، تخفیف ویژه...">
       </div>

@@ -26,6 +26,7 @@ CREATE TABLE IF NOT EXISTS users (
     plan_id INTEGER,
     expires_at TEXT,
     game_username TEXT NOT NULL DEFAULT '',
+    game_password TEXT NOT NULL DEFAULT '',
     is_admin INTEGER NOT NULL DEFAULT 0,
     status TEXT NOT NULL DEFAULT 'active',
     note TEXT NOT NULL DEFAULT '',
@@ -84,11 +85,19 @@ def close_db(_exc=None):
         conn.close()
 
 
+def _ensure_column(conn, table, column, ddl):
+    """مهاجرت ساده: اگر ستون در جدول موجود نبود، اضافه می‌کند (دیتابیس‌های قدیمی)."""
+    cols = [r[1] for r in conn.execute("PRAGMA table_info({})".format(table))]
+    if column not in cols:
+        conn.execute("ALTER TABLE {} ADD COLUMN {}".format(table, ddl))
+
+
 def init_db():
     """ساخت جداول و مقادیر اولیه (مدیر پیش‌فرض، پلن‌ها و تنظیمات)."""
     conn = sqlite3.connect(DB_PATH)
     try:
         conn.executescript(SCHEMA)
+        _ensure_column(conn, "users", "game_password", "game_password TEXT NOT NULL DEFAULT ''")
         if conn.execute("SELECT 1 FROM users WHERE is_admin = 1 LIMIT 1").fetchone() is None:
             conn.execute(
                 "INSERT INTO users (username, password_hash, is_admin, status, created_at) "

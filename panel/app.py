@@ -6,15 +6,17 @@
 
 مدیر پیش‌فرض:  admin / admin123  (بعد از اولین ورود عوض کنید)
 """
+import atexit
 import os
 import secrets
 from datetime import datetime, timedelta
 from functools import wraps
 
-from flask import (Flask, abort, flash, g, redirect, render_template, request,
-                   session, url_for, jsonify)
+from flask import (Flask, Response, abort, flash, g, redirect, render_template,
+                   request, session, url_for, jsonify)
 from werkzeug.security import check_password_hash, generate_password_hash
 
+import bot_manager
 import db as database
 from db import (all_settings, days_left, fa_date, fa_datetime, fa_price,
                 get_db, get_setting)
@@ -53,6 +55,7 @@ app.jinja_env.filters["fa_price"] = fa_price
 
 database.init_db()
 app.teardown_appcontext(database.close_db)
+atexit.register(bot_manager.shutdown_all)
 
 
 # ---------------------------------------------------------------- ابزارها
@@ -214,7 +217,10 @@ def panel():
         (u["id"],),
     ).fetchall()
     return render_template("user_dashboard.html", u=u, st=st, days_left=dl,
-                           progress=progress, orders=orders, settings=all_settings())
+                           progress=progress, orders=orders, settings=all_settings(),
+                           has_game_creds=bool(u["game_username"] and u["game_password"]),
+                           bot_state=bot_manager.status(u["id"]),
+                           bot_max=int(bot_manager.MAX_RUNNING))
 
 
 @app.route("/plans")
@@ -279,8 +285,17 @@ def user_settings():
                 get_db().execute("UPDATE users SET password_hash = ? WHERE id = ?",
                                  (generate_password_hash(new1), u["id"]))
                 flash("رمز عبور با موفقیت تغییر کرد.", "success")
-        get_db().execute("UPDATE users SET game_username = ? WHERE id = ?",
-                         (game_username, u["id"]))
+        # فرم «تغییر رمز عبور» فیلد game_username ندارد؛ فقط فرم اکانت بازی آن را به‌روزرسانی کند
+        if "game_username" in request.form:
+            game_password = request.form.get("game_password", "")
+            if game_password:
+                get_db().execute("UPDATE users SET game_username = ?, game_password = ? WHERE id = ?",
+                                 (game_username, game_password, u["id"]))
+                flash("اکانت بازی ذخیره شد.", "success")
+            else:
+                get_db().execute("UPDATE users SET game_username = ? WHERE id = ?",
+                                 (game_username, u["id"]))
+                flash("تغییرات ذخیره شد.", "success")
         get_db().commit()
         return redirect(url_for("user_settings"))
     return render_template("user_settings.html", u=u)
@@ -318,7 +333,14 @@ def admin_dashboard():
         (now, week_later)).fetchall()]
     for row in expiring:
         row["days"] = days_left(row["expires_at"])
-    return render_template("admin_dashboard.html", stats=stats, recent=recent, expiring=expiring)
+    running_uids = bot_manager.running_uids()
+    running_rows = []
+    if running_uids:
+        marks = ",".join("?" for _ in running_uids)
+        running_rows = [dict(r) for r in get_db().execute(
+            "SELECT id, username FROM users WHERE id IN ({})".format(marks), running_uids).fetchall()]
+    return render_template("admin_dashboard.html", stats=stats, recent=recent, expiring=expiring,
+                           bots_running=len(running_uids), bots_running_users=running_rows)
 
 
 # --- مدیریت کاربران
@@ -348,13 +370,15 @@ def admin_user_new():
             flash("این نام کاربری قبلاً ثبت شده است.", "error")
         else:
             get_db().execute(
-                "INSERT INTO users (username, password_hash, plan_id, expires_at, status, note, created_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO users (username, password_hash, plan_id, expires_at, status, note, "
+                "game_username, game_password, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (username, generate_password_hash(password),
                  int(request.form["plan_id"]) if request.form.get("plan_id") else None,
                  parse_local_dt(request.form.get("expires_at")),
                  request.form.get("status", "active"),
                  request.form.get("note", "").strip(),
+                 request.form.get("game_username", "").strip(),
+                 request.form.get("game_password", ""),
                  database.now_str()))
             get_db().commit()
             flash("کاربر جدید ساخته شد.", "success")
@@ -388,7 +412,10 @@ def admin_user_edit(uid):
                 "expires_at": expires,
                 "status": request.form.get("status", "active"),
                 "note": request.form.get("note", "").strip(),
+                "game_username": request.form.get("game_username", "").strip(),
             }
+            if request.form.get("game_password", "").strip():
+                fields["game_password"] = request.form.get("game_password")
             sets = ", ".join("{} = ?".format(k) for k in fields)
             params = list(fields.values())
             if password:
@@ -598,6 +625,63 @@ def admin_settings():
         flash("تنظیمات ذخیره شد.", "success")
         return redirect(url_for("admin_settings"))
     return render_template("admin_settings.html", s=all_settings())
+
+
+# ---------------------------------------------------------------- اجرای ربات از پنل
+
+
+@app.route("/bot/start", methods=["POST"])
+@login_required
+def bot_start():
+    """اجرای ربات برای کاربر جاری — فقط با اشتراک فعال."""
+    u = current_user()
+    if sub_status(u) != "active":
+        return jsonify(ok=False,
+                       message="اشتراک فعالی ندارید. برای اجرای ربات ابتدا پلن تهیه یا تمدید کنید.")
+    ok, msg = bot_manager.start(u["id"], u["game_username"], u["game_password"])
+    return jsonify(ok=ok, message=msg)
+
+
+@app.route("/bot/stop", methods=["POST"])
+@login_required
+def bot_stop():
+    ok, msg = bot_manager.stop(current_user()["id"])
+    return jsonify(ok=ok, message=msg)
+
+
+@app.route("/bot/status")
+@login_required
+def bot_status():
+    u = current_user()
+    return jsonify(
+        sub_status=sub_status(u),
+        has_credentials=bool(u["game_username"] and u["game_password"]),
+        max_running=int(bot_manager.MAX_RUNNING),
+        **bot_manager.status(u["id"]),
+    )
+
+
+@app.route("/bot/screenshot/latest")
+@login_required
+def bot_screenshot_latest():
+    """آخرین اسکرین‌شات اجرای ربات این کاربر (تفکیک‌شده به‌ازای هر کاربر)."""
+    path = bot_manager.latest_screenshot(current_user()["id"])
+    if not path:
+        return jsonify(ok=False, message="هنوز اسکرین‌شاتی ذخیره نشده است."), 404
+    with open(path, "rb") as fh:
+        data = fh.read()
+    resp = Response(data, mimetype="image/png")
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+@app.route("/admin/bots/<int:uid>/stop", methods=["POST"])
+@admin_required
+def admin_bot_stop(uid):
+    """مدیر می‌تواند ربات هر کاربری را متوقف کند."""
+    ok, msg = bot_manager.stop(uid)
+    flash(msg, "success" if ok else "error")
+    return redirect(url_for("admin_dashboard"))
 
 
 # ---------------------------------------------------------------- API مجوز ربات

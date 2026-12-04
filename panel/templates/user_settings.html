@@ -38,4 +38,19 @@
     </form>
   </div>
 </div>
+<div class="card">
+  <h2>نوتیفیکیشن تلگرام سفارش‌ها</h2>
+  <p class="muted">اگر شناسه عددی تلگرام خود را اینجا ثبت کنید، نتیجه بررسی سفارش‌هایتان (تایید یا رد شدن) بلافاصله به تلگرام شما پیام می‌شود.
+    راه‌اندازی: اول در تلگرام به ربات فروشگاه یک پیام بدهید (مثلاً <span class="mono">/start</span>) تا ربات اجازه ارسال پیام به شما را پیدا کند،
+    سپس شناسه عددی خود را از <span class="mono">@userinfobot</span> بگیرید و اینجا وارد کنید.</p>
+  <form method="post" class="form">
+    <div class="field">
+      <label>شناسه عددی تلگرام (chat id)</label>
+      <input name="telegram_chat_id" class="ltr-input" value="{{ u['telegram_chat_id'] }}"
+             placeholder="123456789" autocomplete="off">
+      {% if u['telegram_chat_id'] %}<p class="muted">ثبت شده — پیام‌های سفارش به تلگرام شما ارسال می‌شود.</p>{% endif %}
+    </div>
+    <button class="btn btn-primary">ذخیره شناسه تلگرام</button>
+  </form>
+</div>
 {% endblock %}

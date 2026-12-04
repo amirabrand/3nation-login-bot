@@ -38,6 +38,47 @@
   </div>
 </div>
 <div class="card">
+  <h2>نوتیفیکیشن تلگرام سفارش‌ها</h2>
+  <p class="muted">
+    با تنظیم این بخش، هر <b>سفارش جدید</b> بلافاصله به تلگرام شما پیام می‌شود و <b>نتیجه بررسی سفارش</b> (تایید یا رد شدن)
+    برای کاربرانی که شناسه تلگرام‌شان را در «تنظیمات حساب» ثبت کرده‌اند ارسال می‌شود.
+    راه‌اندازی: در تلگرام با <span class="mono">@BotFather</span> یک ربات بسازید (<span class="mono">/newbot</span>) و توکن را اینجا ذخیره کنید؛
+    بعد یک پیام (مثلاً <span class="mono">/start</span>) به ربات خودتان بدهید و با دکمه «شناسایی آخرین chat_id» شناسه عددی‌تان را بگیرید.
+  </p>
+  <form method="post" class="form">
+    <div class="grid grid-2">
+      <div class="field">
+        <label>توکن ربات (از @BotFather)</label>
+        <input type="password" name="tg_bot_token" class="ltr-input" value="{{ s['tg_bot_token'] }}"
+               autocomplete="new-password" placeholder="123456789:AAH...">
+        {% if s['tg_bot_token'] %}<p class="muted">توکن فعلی ذخیره شده است — برای تغییر، توکن جدید را وارد کنید.</p>{% endif %}
+      </div>
+      <div class="field">
+        <label>شناسه چت مدیر (دریافت سفارش‌های جدید)</label>
+        <input name="tg_admin_chat_id" class="ltr-input" value="{{ s['tg_admin_chat_id'] }}" placeholder="123456789">
+      </div>
+    </div>
+    <button class="btn btn-primary">ذخیره تنظیمات تلگرام</button>
+  </form>
+  <hr>
+  <div class="grid grid-2">
+    <form method="post" action="{{ url_for('admin_telegram_test') }}" class="form">
+      <div class="field">
+        <label>پیام آزمایشی</label>
+        <p class="muted">یک پیام تست به «شناسه چت مدیر» ذخیره‌شده ارسال می‌کند تا مطمئن شوید اتصال درست است.</p>
+      </div>
+      <button class="btn btn-outline">ارسال پیام آزمایشی</button>
+    </form>
+    <form method="post" action="{{ url_for('admin_telegram_chatid') }}" class="form">
+      <div class="field">
+        <label>شناسایی خودکار chat_id</label>
+        <p class="muted">آخرین کسی که به ربات پیام داده (مثل خودتان بعد از /start) پیدا می‌شود.</p>
+      </div>
+      <button class="btn btn-outline">شناسایی آخرین chat_id</button>
+    </form>
+  </div>
+</div>
+<div class="card">
   <h2>امنیت</h2>
   <ul class="steps">
     <li>رمز پیش‌فرض مدیر <span class="mono">admin / admin123</span> را بلافاصله از بخش «تنظیمات حساب» تغییر دهید.</li>

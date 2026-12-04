@@ -758,12 +758,23 @@ def admin_bot_stop(uid):
 def api_license():
     """بررسی اعتبار اشتراک برای ربات:
     GET /api/license?username=USER&password=PASS
+    GET /api/license?uid=ID&token=TOKEN   (توکن یک‌بارمصرف اجرای ربات از پنل)
     """
-    username = request.args.get("username", "").strip()
-    password = request.args.get("password", "")
-    row = get_db().execute("SELECT * FROM users WHERE username = ?", (username,)).fetchone()
-    if not row or row["is_admin"] or not check_password_hash(row["password_hash"], password):
-        return jsonify(ok=False, valid=False, error="invalid_credentials"), 401
+    uid = request.args.get("uid", "").strip()
+    token = request.args.get("token", "").strip()
+    if uid and token:
+        # حالت توکن یک‌بارمصرف: فقط اجرای جاری همان کاربر در پنل معتبر است
+        if not uid.isdigit() or not bot_manager.license_check(int(uid), token):
+            return jsonify(ok=False, valid=False, error="invalid_token"), 401
+        row = get_db().execute("SELECT * FROM users WHERE id = ?", (uid,)).fetchone()
+        if not row or row["is_admin"]:
+            return jsonify(ok=False, valid=False, error="invalid_token"), 401
+    else:
+        username = request.args.get("username", "").strip()
+        password = request.args.get("password", "")
+        row = get_db().execute("SELECT * FROM users WHERE username = ?", (username,)).fetchone()
+        if not row or row["is_admin"] or not check_password_hash(row["password_hash"], password):
+            return jsonify(ok=False, valid=False, error="invalid_credentials"), 401
     st = sub_status(row)
     plan = None
     if row["plan_id"]:

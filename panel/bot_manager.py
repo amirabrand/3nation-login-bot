@@ -4,10 +4,14 @@
 کرومیوم اختصاصی است. لاگ‌ها و اسکرین‌شات‌ها به‌تفکیک کاربر ذخیره می‌شوند:
     panel/shots/<user_id>/*.png
 
+قبل از هر اجرا یک توکن یک‌بارمصرف به فرآیند ربات داده می‌شود تا خود ربات هم
+قبل از شروع، اعتبار اشتراک را از اندپوینت /api/license پنل چک کند (لایه دوم).
+
 متغیرهای محیطی قابل تنظیم:
     PANEL_MAX_BOTS    حداکثر تعداد اجرای موازی کل سرور (پیش‌فرض ۲)
 """
 import os
+import secrets
 import signal
 import subprocess
 import sys
@@ -28,7 +32,7 @@ except ValueError:
     MAX_RUNNING = 2
 
 _lock = threading.Lock()
-# uid -> {"proc", "running", "logs", "started_at", "finished_at", "exit_code"}
+# uid -> {"proc", "running", "token", "logs", "started_at", "finished_at", "exit_code"}
 _tasks = {}
 
 
@@ -93,6 +97,12 @@ def start(uid, game_username, game_password):
         env["T3N_USERNAME"] = game_username
         env["T3N_PASSWORD"] = game_password
         env["T3N_SHOT_DIR"] = str(shots_dir(uid))
+        # لایه دوم مجوز: ربات قبل از شروع، اشتراک را با توکن یک‌بارمصرف از پنل چک می‌کند
+        token = secrets.token_urlsafe(24)
+        env["T3N_LICENSE_URL"] = "http://127.0.0.1:{}/api/license".format(
+            os.environ.get("PANEL_PORT", "5001"))
+        env["T3N_LICENSE_UID"] = str(uid)
+        env["T3N_LICENSE_TOKEN"] = token
         # start_new_session: کل گروه فرآیند (کرومیوم فرزند) را بعداً بتوان کشت
         proc = subprocess.Popen(
             [sys.executable, str(BOT_PATH)],
@@ -107,6 +117,7 @@ def start(uid, game_username, game_password):
         _tasks[uid] = {
             "proc": proc,
             "running": True,
+            "token": token,
             "logs": deque(["[{}] ربات اجرا شد (پروسه {})\n[{}] ابتدا صفحه بازی بارگذاری می‌شود؛ این مرحله ممکن است تا چند دقیقه طول بکشد...".format(
                 time.strftime("%H:%M:%S"), proc.pid, time.strftime("%H:%M:%S"))], maxlen=LOG_LIMIT),
             "started_at": time.strftime("%Y-%m-%d %H:%M:%S"),
@@ -115,6 +126,13 @@ def start(uid, game_username, game_password):
         }
         threading.Thread(target=_reader, args=(uid, proc), daemon=True).start()
     return True, "ربات اجرا شد؛ پیشرفت را در پایین همین صفحه دنبال کنید."
+
+
+def license_check(uid, token):
+    """اعتبارسنجی توکن اجرای ربات برای اندپوینت /api/license?uid=&token=."""
+    with _lock:
+        t = _tasks.get(uid)
+        return bool(t and t.get("token") and t.get("token") == token)
 
 
 def stop(uid):

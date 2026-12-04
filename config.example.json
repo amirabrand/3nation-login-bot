@@ -8,6 +8,7 @@
   "flutter_wait_seconds": 25,
   "after_login_wait_seconds": 20,
   "typing_delay_ms": 60,
+  "license_url": "",
   "click_positions": {
     "username_field": {"x": 640, "y": 400},
     "password_field": {"x": 640, "y": 470},

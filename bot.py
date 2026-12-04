@@ -23,6 +23,8 @@ import json
 import os
 import sys
 import time
+import urllib.parse
+import urllib.request
 from pathlib import Path
 
 try:
@@ -46,6 +48,10 @@ DEFAULT_CONFIG = {
     "flutter_wait_seconds": 25,
     "after_login_wait_seconds": 20,
     "typing_delay_ms": 60,
+    # 订阅许可证校验接口 (销售面板)。留空 = 跳过校验 (纯本地使用)。
+    # 面板启动的机器人会通过环境变量自动传入; 手动运行时可填
+    # http://127.0.0.1:5001/api/license 并配合 T3N_LICENSE_USER / T3N_LICENSE_PASSWORD。
+    "license_url": "",
     # 各控件在页面上的点击坐标 (视口内像素)。
     # 默认值为估计值, 请用 --calibrate 校准后填入真实坐标。
     "click_positions": {
@@ -66,6 +72,7 @@ def load_config() -> dict:
     # 环境变量优先, 方便服务器上不落盘存密码
     cfg["username"] = os.environ.get("T3N_USERNAME", cfg.get("username", ""))
     cfg["password"] = os.environ.get("T3N_PASSWORD", cfg.get("password", ""))
+    cfg["license_url"] = os.environ.get("T3N_LICENSE_URL", cfg.get("license_url", ""))
     return cfg
 
 
@@ -125,6 +132,51 @@ def _require_playwright() -> bool:
         print("错误: 未安装 playwright。请先运行 ./install.sh 或 pip install -r requirements.txt")
         return False
     return True
+
+
+def check_license(cfg: dict):
+    """启动前向销售面板校验订阅 (/api/license)。返回 (通过, 说明)。
+
+    两种方式 (面板启动的机器人自动使用第一种):
+        1. 一次性令牌: T3N_LICENSE_UID + T3N_LICENSE_TOKEN (面板 start() 自动生成)
+        2. 面板账号:   T3N_LICENSE_USER + T3N_LICENSE_PASSWORD (缺省回退到游戏账号)
+    未配置 T3N_LICENSE_URL 时跳过校验, 不影响纯本地使用。
+    """
+    url = (cfg.get("license_url") or "").strip().rstrip("/")
+    if not url:
+        return True, "未配置许可证服务 (T3N_LICENSE_URL), 跳过订阅校验"
+    uid = os.environ.get("T3N_LICENSE_UID", "").strip()
+    token = os.environ.get("T3N_LICENSE_TOKEN", "").strip()
+    if uid and token:
+        params = {"uid": uid, "token": token}
+    else:
+        params = {
+            "username": os.environ.get("T3N_LICENSE_USER", cfg["username"]),
+            "password": os.environ.get("T3N_LICENSE_PASSWORD", cfg["password"]),
+        }
+    try:
+        req = urllib.request.Request(
+            url + "?" + urllib.parse.urlencode(params),
+            headers={"User-Agent": "3nation-bot/1.0"},
+        )
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+    except Exception as e:
+        return False, "无法连接许可证服务 {}: {}".format(url, e.__class__.__name__)
+    if data.get("ok") and data.get("valid"):
+        plan = data.get("plan") or "-"
+        days = data.get("days_left")
+        return True, "订阅校验通过: {} (剩余 {} 天)".format(plan, days if days is not None else "?")
+    reason_map = {
+        "invalid_credentials": "许可证服务的账号或密码错误",
+        "invalid_token": "机器人执行令牌无效 (请从面板重新启动)",
+        "expired": "订阅已过期，请在面板续费后重试",
+        "none": "没有有效订阅，请先在面板购买/续费套餐",
+        "disabled": "账号已被管理员禁用",
+    }
+    reason = reason_map.get(data.get("error")) or reason_map.get(data.get("status")) \
+        or "订阅无效 (status={})".format(data.get("status") or data.get("error") or "unknown")
+    return False, reason
 
 
 def run_login(cfg: dict, debug: bool = False) -> bool:
@@ -225,6 +277,12 @@ def main():
     if not cfg["username"] or not cfg["password"]:
         print("错误: 未配置用户名/密码。请编辑 config.json, 或设置环境变量 T3N_USERNAME / T3N_PASSWORD")
         sys.exit(1)
+
+    # 启动前校验订阅 (销售面板/许可证服务) — 失败则拒绝执行 (退出码 3)
+    lic_ok, lic_msg = check_license(cfg)
+    log(lic_msg)
+    if not lic_ok:
+        sys.exit(3)
 
     ok = run_login(cfg, debug=args.debug)
     sys.exit(0 if ok else 2)

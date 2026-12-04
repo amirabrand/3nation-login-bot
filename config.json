@@ -1,0 +1,18 @@
+# 3Nation 登录机器人运行配置
+# 注意: 此文件包含账号密码, 请保持仓库私有, 或删除本文件改用环境变量 T3N_USERNAME / T3N_PASSWORD
+{
+  "game_url": "https://3nation.ir/play/",
+  "username": "AMIRIT",
+  "password": "@3040133@Am",
+  "headless": true,
+  "viewport": {"width": 1280, "height": 800},
+  "page_timeout_seconds": 360,
+  "flutter_wait_seconds": 25,
+  "after_login_wait_seconds": 20,
+  "typing_delay_ms": 60,
+  "click_positions": {
+    "username_field": {"x": 640, "y": 400},
+    "password_field": {"x": 640, "y": 470},
+    "login_button": {"x": 640, "y": 545}
+  }
+}

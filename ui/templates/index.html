@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>3Nation 登录机器人控制台</title>
+<style>
+:root{--bg:#0f1420;--panel:#171e2e;--line:#2a3450;--fg:#e6ebf5;--muted:#8fa0bf;--acc:#4f8cff;--ok:#37c978;--warn:#e6b455}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font-family:"Segoe UI",system-ui,sans-serif}
+.wrap{max-width:1100px;margin:0 auto;padding:24px}
+h1{font-size:22px;margin:0 0 4px}
+.sub{color:var(--muted);font-size:13px;margin-bottom:20px}
+.grid{display:grid;grid-template-columns:340px 1fr;gap:16px}
+@media(max-width:860px){.grid{grid-template-columns:1fr}}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px}
+h3{margin:0 0 10px;font-size:15px}
+label{display:block;font-size:12px;color:var(--muted);margin:10px 0 4px}
+input[type=text],input[type=password],input[type=number]{width:100%;padding:9px 10px;background:#0c111c;border:1px solid var(--line);border-radius:6px;color:var(--fg);font-size:14px}
+.row{display:flex;gap:10px}.row>div{flex:1}
+button{margin-top:12px;width:100%;padding:10px;border:0;border-radius:6px;font-size:14px;cursor:pointer;color:#fff;background:var(--acc)}
+button.red{background:#c0504d}
+button:disabled{opacity:.5;cursor:not-allowed}
+.check{display:flex;align-items:center;gap:8px;margin-top:12px;font-size:13px;color:var(--muted)}
+.status{display:inline-block;padding:3px 10px;border-radius:20px;font-size:12px;background:#2a3450;color:var(--muted);vertical-align:middle}
+.status.run{background:#1d4a30;color:var(--ok)}
+.status.done{background:#3a3417;color:var(--warn)}
+.meta{float:right;color:var(--muted);font-size:12px}
+.log{height:260px;overflow:auto;background:#0c111c;border:1px solid var(--line);border-radius:6px;padding:10px;font-family:ui-monospace,Consolas,monospace;font-size:12px;white-space:pre-wrap;line-height:1.5}
+#shot{width:100%;border:1px solid var(--line);border-radius:6px;margin-top:4px;background:#0c111c;display:none}
+.msg{font-size:12px;color:var(--muted);margin-top:8px;min-height:16px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>3Nation 登录机器人控制台</h1>
+  <div class="sub">本机地址 http://localhost:5000 · 配置保存在项目根目录 config.json · 仅供本人账号自动化使用</div>
+  <div class="grid">
+    <div class="panel">
+      <h3>登录配置</h3>
+      <label>游戏地址</label>
+      <input id="game_url" type="text" value="{{ cfg.game_url }}">
+      <label>用户名</label>
+      <input id="username" type="text" value="{{ cfg.username }}">
+      <label>密码 {% if cfg.has_password %}(已保存, 留空则不修改){% endif %}</label>
+      <input id="password" type="password" placeholder="{% if cfg.has_password %}********{% else %}请输入密码{% endif %}">
+      <div class="row">
+        <div><label>视口宽</label><input id="vw" type="number" value="{{ cfg.viewport.width }}"></div>
+        <div><label>视口高</label><input id="vh" type="number" value="{{ cfg.viewport.height }}"></div>
+      </div>
+      <div class="check">
+        <input id="headless" type="checkbox" {% if cfg.headless %}checked{% endif %}>
+        无头模式 (不显示浏览器窗口)
+      </div>
+      <button id="btnSave" onclick="saveCfg()">保存配置</button>
+      <button id="btnStart" onclick="startBot()">开始登录</button>
+      <button id="btnStop" class="red" onclick="stopBot()">停止</button>
+      <div class="msg" id="msg"></div>
+    </div>
+    <div>
+      <div class="panel">
+        <h3>运行状态 <span id="st" class="status">加载中</span><span id="meta" class="meta"></span></h3>
+        <div class="log" id="log">等待任务...</div>
+      </div>
+      <div class="panel" style="margin-top:16px">
+        <h3>最新截图 (运行时自动刷新)</h3>
+        <img id="shot" alt="运行后显示截图">
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+const $ = id => document.getElementById(id);
+let timer = null;
+
+function show(m){ $('msg').textContent = m; }
+
+async function saveCfg(){
+  const body = {
+    game_url: $('game_url').value,
+    username: $('username').value,
+    password: $('password').value,
+    headless: $('headless').checked,
+    viewport: { width: +$('vw').value, height: +$('vh').value }
+  };
+  const r = await fetch('/save', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)});
+  const j = await r.json();
+  show(j.message || JSON.stringify(j));
+  return j;
+}
+
+async function startBot(){
+  await saveCfg();
+  const r = await fetch('/start', {method:'POST'});
+  const j = await r.json();
+  show(j.message);
+  if (j.ok) poll(true);
+}
+
+async function stopBot(){
+  const r = await fetch('/stop', {method:'POST'});
+  const j = await r.json();
+  show(j.message);
+}
+
+function poll(){
+  if (timer) clearInterval(timer);
+  const tick = async () => {
+    try {
+      const r = await fetch('/status');
+      const j = await r.json();
+      $('log').textContent = j.logs.join('\n') || '等待任务...';
+      $('log').scrollTop = $('log').scrollHeight;
+      const st = $('st');
+      st.textContent = j.running ? '运行中' : (j.finished_at ? '已结束' : '空闲');
+      st.className = 'status' + (j.running ? ' run' : (j.finished_at ? ' done' : ''));
+      let meta = [];
+      if (j.started_at) meta.push('开始 ' + j.started_at);
+      if (j.finished_at) meta.push('结束 ' + j.finished_at);
+      if (j.exit_code !== null && j.exit_code !== undefined) meta.push('返回码 ' + j.exit_code);
+      $('meta').textContent = meta.join(' · ');
+      $('btnStart').disabled = j.running;
+      $('btnStop').disabled = !j.running;
+      $('shot').src = '/screenshot/latest?ts=' + Date.now();
+    } catch (e) { /* 后端未就绪时忽略 */ }
+  };
+  tick();
+  timer = setInterval(tick, 2500);
+}
+
+$('shot').onload = () => { $('shot').style.display = 'block'; };
+$('shot').onerror = () => { $('shot').style.display = 'none'; };
+poll();
+</script>
+</body>
+</html>

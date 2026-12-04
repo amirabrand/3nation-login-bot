@@ -18,11 +18,13 @@ from werkzeug.security import check_password_hash, generate_password_hash
 
 import bot_manager
 import db as database
+import telegram_notify
 from db import (all_settings, days_left, fa_date, fa_datetime, fa_price,
                 get_db, get_setting)
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-SETTABLE_KEYS = ("site_title", "card_number", "card_holder", "telegram_id", "support_note")
+SETTABLE_KEYS = ("site_title", "card_number", "card_holder", "telegram_id", "support_note",
+                 "tg_bot_token", "tg_admin_chat_id")
 
 STATUS_LABELS = {"active": "فعال", "expired": "منقضی", "none": "بدون اشتراک", "disabled": "غیرفعال"}
 STATUS_BADGES = {"active": "badge-success", "expired": "badge-danger", "none": "badge-muted", "disabled": "badge-warn"}
@@ -243,12 +245,21 @@ def buy(plan_id):
         if len(receipt) < 4:
             flash("کد پیگیری واریز را وارد کنید (حداقل ۴ کاراکتر).", "error")
         else:
-            get_db().execute(
+            cur = get_db().execute(
                 "INSERT INTO orders (user_id, plan_id, amount, receipt, status, created_at) "
                 "VALUES (?, ?, ?, ?, 'pending', ?)",
                 (current_user()["id"], plan["id"], plan["price"], receipt, database.now_str()),
             )
             get_db().commit()
+            # نوتیفیکیشن تلگرام: اطلاع‌رسانی سفارش جدید به چت مدیر (خطای تلگرام هرگز ثبت سفارش را نمی‌شکند)
+            try:
+                order = get_db().execute(
+                    "SELECT o.*, u.username, p.name AS plan_name FROM orders o "
+                    "LEFT JOIN users u ON u.id = o.user_id LEFT JOIN plans p ON p.id = o.plan_id "
+                    "WHERE o.id = ?", (cur.lastrowid,)).fetchone()
+                telegram_notify.notify_new_order(order, base_url=request.url_root)
+            except Exception:
+                pass
             flash("سفارش شما ثبت شد. پس از تایید مدیر، اشتراک فعال می‌شود.", "success")
             return redirect(url_for("user_orders"))
     return render_template("user_buy.html", plan=plan, settings=all_settings())
@@ -296,6 +307,15 @@ def user_settings():
                 get_db().execute("UPDATE users SET game_username = ? WHERE id = ?",
                                  (game_username, u["id"]))
                 flash("تغییرات ذخیره شد.", "success")
+        # فرم «نوتیفیکیشن تلگرام»: ثبت شناسه عددی تلگرام کاربر برای دریافت نتیجه سفارش‌ها
+        if "telegram_chat_id" in request.form:
+            chat_id = request.form.get("telegram_chat_id", "").strip()
+            if chat_id and not chat_id.lstrip("-").isdigit():
+                flash("شناسه تلگرام باید عددی باشد (مثلاً 123456789).", "error")
+            else:
+                get_db().execute("UPDATE users SET telegram_chat_id = ? WHERE id = ?",
+                                 (chat_id, u["id"]))
+                flash("شناسه تلگرام ذخیره شد؛ نتیجه سفارش‌ها به تلگرام شما پیام می‌شود.", "success")
         get_db().commit()
         return redirect(url_for("user_settings"))
     return render_template("user_settings.html", u=u)
@@ -585,6 +605,17 @@ def admin_order_approve(oid):
             "UPDATE orders SET status = 'paid', decided_at = ? WHERE id = ?",
             (database.now_str(), oid))
         get_db().commit()
+        # نوتیفیکیشن تلگرام: نتیجه تایید به کاربر (اگر شناسه تلگرام ثبت کرده باشد)
+        try:
+            row = get_db().execute(
+                "SELECT o.*, u.username, u.telegram_chat_id, p.name AS plan_name FROM orders o "
+                "LEFT JOIN users u ON u.id = o.user_id LEFT JOIN plans p ON p.id = o.plan_id "
+                "WHERE o.id = ?", (oid,)).fetchone()
+            new_exp = get_db().execute("SELECT expires_at FROM users WHERE id = ?",
+                                       (order["user_id"],)).fetchone()["expires_at"]
+            telegram_notify.notify_order_approved(row, new_exp, base_url=request.url_root)
+        except Exception:
+            pass
         flash("سفارش تایید و اشتراک کاربر فعال/تمدید شد.", "success")
     return redirect(request.referrer or url_for("admin_orders"))
 
@@ -603,6 +634,15 @@ def admin_order_reject(oid):
         "UPDATE orders SET status = 'rejected', admin_note = ?, decided_at = ? WHERE id = ?",
         (note, database.now_str(), oid))
     get_db().commit()
+    # نوتیفیکیشن تلگرام: نتیجه رد به کاربر (اگر شناسه تلگرام ثبت کرده باشد)
+    try:
+        row = get_db().execute(
+            "SELECT o.*, u.username, u.telegram_chat_id, p.name AS plan_name FROM orders o "
+            "LEFT JOIN users u ON u.id = o.user_id LEFT JOIN plans p ON p.id = o.plan_id "
+            "WHERE o.id = ?", (oid,)).fetchone()
+        telegram_notify.notify_order_rejected(row, note, base_url=request.url_root)
+    except Exception:
+        pass
     flash("سفارش رد شد.", "success")
     return redirect(request.referrer or url_for("admin_orders"))
 
@@ -625,6 +665,33 @@ def admin_settings():
         flash("تنظیمات ذخیره شد.", "success")
         return redirect(url_for("admin_settings"))
     return render_template("admin_settings.html", s=all_settings())
+
+
+# --- نوتیفیکیشن تلگرام: تست اتصال و شناسایی chat_id مدیر
+
+
+@app.route("/admin/telegram/test", methods=["POST"])
+@admin_required
+def admin_telegram_test():
+    """ارسال پیام آزمایشی به شناسه چت مدیر (فرم یا مقدار ذخیره‌شده)."""
+    chat_id = request.form.get("tg_admin_chat_id", "").strip() or get_setting("tg_admin_chat_id", "")
+    ok, msg = telegram_notify.send_message(
+        chat_id, "پیام آزمایشی پنل فروش ربات — نوتیفیکیشن تلگرام سفارش‌ها فعال است.")
+    flash("تلگرام: " + msg, "success" if ok else "error")
+    return redirect(url_for("admin_settings"))
+
+
+@app.route("/admin/telegram/chatid", methods=["POST"])
+@admin_required
+def admin_telegram_chatid():
+    """شناسایی آخرین chat_id که با ربات گفتگو کرده (برای یافتن شناسه مدیر)."""
+    ok, info = telegram_notify.last_chat_id()
+    if ok:
+        flash("آخرین چت فعال با ربات: {} — آن را در فیلد «شناسه چت مدیر» ذخیره کنید.".format(info),
+              "success")
+    else:
+        flash("تلگرام: " + info, "error")
+    return redirect(url_for("admin_settings"))
 
 
 # ---------------------------------------------------------------- اجرای ربات از پنل

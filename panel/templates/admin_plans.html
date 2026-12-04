@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block title %} — پلن‌ها{% endblock %}
+{% block content %}
+<div class="toolbar">
+  <h1 class="page-title">پلن‌های فروش</h1>
+  <a class="btn btn-primary" href="{{ url_for('admin_plan_new') }}">افزودن پلن</a>
+</div>
+<div class="card">
+  <div class="tbl-wrap">
+    <table class="tbl">
+      <thead>
+        <tr><th>#</th><th>نام پلن</th><th>قیمت (تومان)</th><th>مدت (روز)</th><th>کاربران فعال با این پلن</th><th>وضعیت</th><th>عملیات</th></tr>
+      </thead>
+      <tbody>
+        {% for p in plans %}
+        <tr>
+          <td>{{ p['id'] }}</td>
+          <td>
+            <b>{{ p['name'] }}</b>
+            {% if p['description'] %}<div class="cell-note muted">{{ p['description'] }}</div>{% endif %}
+          </td>
+          <td>{{ p['price']|fa_price }}</td>
+          <td>{{ p['duration_days'] }}</td>
+          <td>{{ p['members'] }}</td>
+          <td>
+            {% if p['is_active'] %}<span class="badge badge-success">فعال در فروش</span>
+            {% else %}<span class="badge badge-muted">غیرفعال</span>{% endif %}
+          </td>
+          <td>
+            <div class="row-actions">
+              <a class="btn btn-outline btn-sm" href="{{ url_for('admin_plan_edit', pid=p['id']) }}">ویرایش</a>
+              <form method="post" action="{{ url_for('admin_plan_delete', pid=p['id']) }}"
+                    onsubmit="return confirm('پلن حذف شود؟ کاربران این پلن بدون پلن خواهند شد.')">
+                <button class="btn btn-danger btn-sm">حذف</button>
+              </form>
+            </div>
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="7" class="muted">هنوز پلنی ساخته نشده است.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

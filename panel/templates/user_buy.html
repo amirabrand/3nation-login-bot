@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block title %} — پرداخت و ثبت سفارش{% endblock %}
+{% block content %}
+<h1 class="page-title">ثبت سفارش</h1>
+<div class="grid grid-2">
+  <div class="card">
+    <h2>اطلاعات پلن</h2>
+    <div class="plan-name">{{ plan['name'] }}</div>
+    <div class="plan-price">{{ plan['price']|fa_price }} <small>تومان</small></div>
+    <div class="plan-dur muted">مدت اعتبار: {{ plan['duration_days'] }} روز</div>
+    <p class="muted">{{ plan['description'] }}</p>
+    <a class="btn btn-outline btn-sm" href="{{ url_for('user_plans') }}">بازگشت به پلن‌ها</a>
+  </div>
+  <div class="card">
+    <h2>پرداخت</h2>
+    <div class="pay-box">
+      <div class="pay-lbl muted">شماره کارت</div>
+      <div class="pay-num">{{ settings['card_number'] }}</div>
+      <div class="pay-holder">به نام: <b>{{ settings['card_holder'] }}</b></div>
+    </div>
+    <p class="muted">{{ settings['support_note'] }}</p>
+    <form method="post" class="form">
+      <div class="field">
+        <label>کد پیگیری / توضیح واریز</label>
+        <input name="receipt" required minlength="4" placeholder="مثلاً: 12345678">
+      </div>
+      <button class="btn btn-primary btn-block">ثبت سفارش و ارسال برای تایید</button>
+    </form>
+    <p class="muted support-line">پشتیبانی تلگرام: <b class="ltr-inline">{{ settings['telegram_id'] }}</b></p>
+  </div>
+</div>
+{% endblock %}

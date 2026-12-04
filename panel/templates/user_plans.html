@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %} — خرید پلن{% endblock %}
+{% block content %}
+<div class="toolbar">
+  <h1 class="page-title">پلن‌های اشتراک</h1>
+</div>
+<div class="plans-grid">
+  {% for p in plans %}
+  <div class="card plan-card">
+    <div class="plan-title">{{ p['name'] }}</div>
+    <div class="plan-price">
+      {% if p['price'] > 0 %}{{ p['price']|fa_price }} <small>تومان</small>{% else %}رایگان{% endif %}
+    </div>
+    <div class="plan-dur muted">مدت اعتبار: {{ p['duration_days'] }} روز</div>
+    <p class="plan-desc muted">{{ p['description'] or 'دسترسی کامل به ربات ۳ناشن' }}</p>
+    <a class="btn btn-primary btn-block" href="{{ url_for('buy', plan_id=p['id']) }}">خرید این پلن</a>
+  </div>
+  {% else %}
+  <p class="muted">فعلاً پلنی برای فروش فعال نیست. با پشتیبانی تماس بگیرید.</p>
+  {% endfor %}
+</div>
+{% endblock %}

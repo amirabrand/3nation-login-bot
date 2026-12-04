@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% block title %} — تنظیمات فروشگاه{% endblock %}
+{% block content %}
+<h1 class="page-title">تنظیمات فروشگاه</h1>
+<div class="grid grid-2">
+  <div class="card">
+    <h2>اطلاعات عمومی</h2>
+    <form method="post" class="form">
+      <div class="field">
+        <label>عنوان سایت (بالای همه صفحات)</label>
+        <input name="site_title" value="{{ s['site_title'] }}">
+      </div>
+      <div class="field">
+        <label>آیدی پشتیبانی تلگرام</label>
+        <input name="telegram_id" class="ltr-input" value="{{ s['telegram_id'] }}" placeholder="@your_support">
+      </div>
+      <button class="btn btn-primary">ذخیره</button>
+    </form>
+  </div>
+  <div class="card">
+    <h2>اطلاعات پرداخت (کارت به کارت)</h2>
+    <form method="post" class="form">
+      <div class="field">
+        <label>شماره کارت</label>
+        <input name="card_number" class="ltr-input" value="{{ s['card_number'] }}" placeholder="6037-XXXX-XXXX-XXXX">
+      </div>
+      <div class="field">
+        <label>نام صاحب کارت</label>
+        <input name="card_holder" value="{{ s['card_holder'] }}">
+      </div>
+      <div class="field">
+        <label>متن راهنمای پرداخت (نمایش در صفحه خرید)</label>
+        <textarea name="support_note">{{ s['support_note'] }}</textarea>
+      </div>
+      <button class="btn btn-primary">ذخیره</button>
+    </form>
+    <p class="muted">برای اتصال درگاه آنلاین (زرین‌پال / آیدی‌پی) می‌توانید بعداً این بخش را با API درگاه جایگزین کنید.</p>
+  </div>
+</div>
+<div class="card">
+  <h2>امنیت</h2>
+  <ul class="steps">
+    <li>رمز پیش‌فرض مدیر <span class="mono">admin / admin123</span> را بلافاصله از بخش «تنظیمات حساب» تغییر دهید.</li>
+    <li>این پنل را فقط روی سرور خودتان اجرا کنید و پورت آن را مستقیم روی اینترنت باز نکنید؛ در صورت نیاز از reverse proxy با احراز هویت استفاده کنید.</li>
+    <li>دیتابیس پنل در <span class="mono">panel/panel.db</span> ذخیره می‌شود — از آن نسخه پشتیبان بگیرید.</li>
+  </ul>
+  <a class="btn btn-outline btn-sm" href="{{ url_for('user_settings') }}">تغییر رمز مدیر</a>
+</div>
+{% endblock %}

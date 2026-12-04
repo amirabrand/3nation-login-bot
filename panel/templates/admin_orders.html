@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% block title %} — سفارش‌ها{% endblock %}
+{% block content %}
+<h1 class="page-title">سفارش‌ها</h1>
+<div class="filter-links">
+  <a href="{{ url_for('admin_orders') }}" class="{{ 'active' if not status_filter }}">همه</a>
+  <a href="{{ url_for('admin_orders', status='pending') }}" class="{{ 'active' if status_filter == 'pending' }}">در انتظار تایید</a>
+  <a href="{{ url_for('admin_orders', status='paid') }}" class="{{ 'active' if status_filter == 'paid' }}">تایید شده</a>
+  <a href="{{ url_for('admin_orders', status='rejected') }}" class="{{ 'active' if status_filter == 'rejected' }}">رد شده</a>
+</div>
+<div class="card">
+  <div class="tbl-wrap">
+    <table class="tbl">
+      <thead>
+        <tr><th>#</th><th>کاربر</th><th>پلن</th><th>مبلغ (تومان)</th><th>رسید / کد پیگیری</th><th>تاریخ ثبت</th><th>وضعیت</th><th>عملیات</th></tr>
+      </thead>
+      <tbody>
+        {% for o in orders %}
+        <tr>
+          <td>{{ o['id'] }}</td>
+          <td>{{ o['username'] or '—' }}</td>
+          <td>{{ o['plan_name'] or '—' }}</td>
+          <td>{{ o['amount']|fa_price }}</td>
+          <td><span class="mono">{{ o['receipt'] }}</span></td>
+          <td>{{ o['created_at']|fa_datetime }}</td>
+          <td>
+            <span class="badge {{ ORDER_BADGES[o['status']] }}">{{ ORDER_LABELS[o['status']] }}</span>
+            {% if o['status'] == 'paid' %}<div class="cell-note muted">تایید: {{ o['decided_at']|fa_datetime }}</div>
+            {% elif o['status'] == 'rejected' and o['admin_note'] %}<div class="cell-note muted">دلیل: {{ o['admin_note'] }}</div>{% endif %}
+          </td>
+          <td>
+            {% if o['status'] == 'pending' %}
+            <div class="row-actions">
+              <form method="post" action="{{ url_for('admin_order_approve', oid=o['id']) }}">
+                <button class="btn btn-primary btn-sm">تایید و فعال‌سازی</button>
+              </form>
+              <form method="post" action="{{ url_for('admin_order_reject', oid=o['id']) }}" class="reject-form">
+                <input name="note" placeholder="دلیل رد (اختیاری)">
+                <button class="btn btn-danger btn-sm">رد</button>
+              </form>
+            </div>
+            {% else %}
+            <span class="muted">—</span>
+            {% endif %}
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="8" class="muted">سفارشی با این وضعیت وجود ندارد.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

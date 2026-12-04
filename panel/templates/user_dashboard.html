@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% block title %} — پنل من{% endblock %}
+{% block content %}
+<h1 class="page-title">سلام، {{ u['username'] }}</h1>
+
+<div class="grid grid-2">
+  <div class="card sub-card">
+    <div class="sub-head">
+      <h2>وضعیت اشتراک</h2>
+      <span class="badge {{ STATUS_BADGES[st] }}">{{ STATUS_LABELS[st] }}</span>
+    </div>
+    {% if u['plan_name'] %}
+      <div class="plan-name">{{ u['plan_name'] }}</div>
+      <div class="sub-meta">
+        <div><span class="muted">انقضا:</span> <b>{{ u['expires_at']|fa_date }}</b></div>
+        <div><span class="muted">روز باقی‌مانده:</span> <b>{{ days_left }}</b></div>
+      </div>
+      <div class="progress"><div class="progress-bar" style="width: {{ progress }}%"></div></div>
+      <div class="progress-caption muted">{{ progress }}٪ از مدت اشتراک باقی‌مانده</div>
+    {% else %}
+      <p class="muted">هنوز اشتراک فعالی ندارید. برای استفاده از ربات، یکی از پلن‌ها را تهیه کنید.</p>
+    {% endif %}
+    {% if u['game_username'] %}
+      <div class="game-line muted">اکانت بازی متصل: <b>{{ u['game_username'] }}</b></div>
+    {% endif %}
+    <a class="btn btn-primary" href="{{ url_for('user_plans') }}">خرید / تمدید اشتراک</a>
+  </div>
+
+  <div class="card">
+    <h2>راهنمای استفاده</h2>
+    <ol class="steps">
+      <li>از بخش «خرید پلن»، پلن موردنظر را انتخاب و مبلغ را واریز کنید.</li>
+      <li>کد پیگیری واریز را در فرم خرید ثبت کنید تا سفارش برای مدیر ارسال شود.</li>
+      <li>پس از تایید مدیر، اشتراک شما فعال یا تمدید می‌شود.</li>
+      <li>در بخش «تنظیمات» نام کاربری اکانت بازی خود را ثبت کنید تا پشتیبانی ربات را برای شما تنظیم کند.</li>
+    </ol>
+    <p class="muted">پشتیبانی تلگرام: <b class="ltr-inline">{{ settings['telegram_id'] }}</b></p>
+  </div>
+</div>
+
+<div class="card">
+  <div class="sub-head">
+    <h2>سفارش‌های اخیر</h2>
+    <a class="btn btn-outline btn-sm" href="{{ url_for('user_orders') }}">همه سفارش‌ها</a>
+  </div>
+  {% if orders %}
+  <div class="tbl-wrap">
+    <table class="tbl">
+      <thead>
+        <tr><th>#</th><th>پلن</th><th>مبلغ (تومان)</th><th>تاریخ</th><th>وضعیت</th></tr>
+      </thead>
+      <tbody>
+        {% for o in orders %}
+        <tr>
+          <td>{{ o['id'] }}</td>
+          <td>{{ o['plan_name'] or '—' }}</td>
+          <td>{{ o['amount']|fa_price }}</td>
+          <td>{{ o['created_at']|fa_datetime }}</td>
+          <td><span class="badge {{ ORDER_BADGES[o['status']] }}">{{ ORDER_LABELS[o['status']] }}</span></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+    <p class="muted">هنوز سفارشی ثبت نکرده‌اید.</p>
+  {% endif %}
+</div>
+{% endblock %}

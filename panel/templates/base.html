@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ site_title }}{% block title %}{% endblock %}</title>
+  <link rel="preconnect" href="https://cdn.jsdelivr.net">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/rastikerdar/vazirmatn@v33.003/Vazirmatn-font-face.css">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+<nav class="topbar">
+  <div class="container nav-wrap">
+    <a class="brand" href="{{ url_for('home') }}">
+      <span class="brand-mark">3N</span>
+      <span class="brand-text">{{ site_title }}</span>
+    </a>
+    <div class="nav-links">
+      {% set u = current_user_row %}
+      {% if u and u['is_admin'] %}
+        <a href="{{ url_for('admin_dashboard') }}" class="{{ 'active' if request.endpoint == 'admin_dashboard' }}">پیشخوان</a>
+        <a href="{{ url_for('admin_users') }}" class="{{ 'active' if request.endpoint in ['admin_users', 'admin_user_new', 'admin_user_edit'] }}">کاربران</a>
+        <a href="{{ url_for('admin_plans') }}" class="{{ 'active' if request.endpoint in ['admin_plans', 'admin_plan_new', 'admin_plan_edit'] }}">پلن‌ها</a>
+        <a href="{{ url_for('admin_orders') }}" class="{{ 'active' if request.endpoint == 'admin_orders' }}">سفارش‌ها</a>
+        <a href="{{ url_for('admin_settings') }}" class="{{ 'active' if request.endpoint == 'admin_settings' }}">تنظیمات</a>
+        <span class="nav-user">{{ u['username'] }}</span>
+        <a href="{{ url_for('logout') }}" class="btn btn-outline btn-sm">خروج</a>
+      {% elif u %}
+        <a href="{{ url_for('panel') }}" class="{{ 'active' if request.endpoint == 'panel' }}">پنل من</a>
+        <a href="{{ url_for('user_plans') }}" class="{{ 'active' if request.endpoint in ['user_plans', 'buy'] }}">خرید پلن</a>
+        <a href="{{ url_for('user_orders') }}" class="{{ 'active' if request.endpoint == 'user_orders' }}">سفارش‌های من</a>
+        <a href="{{ url_for('user_settings') }}" class="{{ 'active' if request.endpoint == 'user_settings' }}">تنظیمات</a>
+        <span class="nav-user">{{ u['username'] }}</span>
+        <a href="{{ url_for('logout') }}" class="btn btn-outline btn-sm">خروج</a>
+      {% else %}
+        <a href="{{ url_for('login') }}" class="btn btn-primary btn-sm">ورود به پنل</a>
+      {% endif %}
+    </div>
+  </div>
+</nav>
+
+<main class="container main">
+  {% with msgs = get_flashed_messages(with_categories=true) %}
+    {% for cat, m in msgs %}
+      <div class="alert alert-{{ cat }}">{{ m }}</div>
+    {% endfor %}
+  {% endwith %}
+  {% block content %}{% endblock %}
+</main>
+
+<footer class="footer">
+  <div class="container">{{ site_title }} — پنل فروش اشتراک ربات ۳ناشن</div>
+</footer>
+</body>
+</html>

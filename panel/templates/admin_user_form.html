@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% block title %} — {{ 'کاربر جدید' if is_new else 'ویرایش کاربر' }}{% endblock %}
+{% block content %}
+<div class="toolbar">
+  <h1 class="page-title">{{ 'افزودن کاربر جدید' if is_new else 'ویرایش کاربر: ' + user['username'] }}</h1>
+  <a class="btn btn-outline" href="{{ url_for('admin_users') }}">بازگشت</a>
+</div>
+<div class="card">
+  <form method="post" class="form form-wide">
+    <div class="form-row">
+      <div class="field">
+        <label>نام کاربری</label>
+        <input name="username" required minlength="3" value="{{ user['username'] if user else '' }}" autocomplete="off">
+      </div>
+      <div class="field">
+        <label>رمز عبور {% if not is_new %}(برای تغییر پر کنید){% endif %}</label>
+        <input type="password" name="password" {{ 'required' if is_new else '' }} minlength="4" autocomplete="new-password">
+      </div>
+    </div>
+    <div class="form-row">
+      <div class="field">
+        <label>پلن</label>
+        <select name="plan_id">
+          <option value="">بدون پلن</option>
+          {% for p in plans %}
+          <option value="{{ p['id'] }}" {{ 'selected' if user and user['plan_id'] == p['id'] }}>{{ p['name'] }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="field">
+        <label>تاریخ انقضا (اختیاری — با تایید سفارش هم به‌روزرسانی می‌شود)</label>
+        <input type="datetime-local" name="expires_at" value="{{ user['expires_at']|dt_local if user else '' }}">
+      </div>
+    </div>
+    <div class="form-row">
+      <div class="field">
+        <label>وضعیت حساب</label>
+        <select name="status">
+          <option value="active" {{ 'selected' if not user or user['status'] == 'active' }}>فعال</option>
+          <option value="disabled" {{ 'selected' if user and user['status'] == 'disabled' }}>غیرفعال</option>
+        </select>
+      </div>
+      <div class="field">
+        <label>یادداشت مدیر (داخلی)</label>
+        <input name="note" value="{{ user['note'] if user else '' }}" placeholder="مثلاً: خرید نقدی، دوست، تخفیف ویژه...">
+      </div>
+    </div>
+    <button class="btn btn-primary">ذخیره</button>
+  </form>
+</div>
+{% endblock %}

@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% block title %} — کاربران{% endblock %}
+{% block content %}
+<div class="toolbar">
+  <h1 class="page-title">کاربران</h1>
+  <a class="btn btn-primary" href="{{ url_for('admin_user_new') }}">افزودن کاربر</a>
+</div>
+<div class="card">
+  <div class="tbl-wrap">
+    <table class="tbl">
+      <thead>
+        <tr><th>#</th><th>نام کاربری</th><th>پلن</th><th>انقضا</th><th>اکانت بازی</th><th>وضعیت</th><th>آخرین ورود</th><th>عملیات</th></tr>
+      </thead>
+      <tbody>
+        {% for row in users %}
+        <tr>
+          <td>{{ row['id'] }}</td>
+          <td>
+            <b>{{ row['username'] }}</b>
+            {% if row['is_admin'] %}<span class="badge badge-info">مدیر</span>{% endif %}
+            {% if row['note'] %}<div class="cell-note muted">{{ row['note'] }}</div>{% endif %}
+          </td>
+          <td>{{ row['plan_name'] or '—' }}</td>
+          <td>
+            {% if row['expires_at'] %}
+              {{ row['expires_at']|fa_date }}
+              {% set st = sub_status_of(row) %}
+              {% if st == 'active' %}<span class="badge badge-success">{{ row['expires_at']|days_left_text }}</span>
+              {% elif st == 'expired' %}<span class="badge badge-danger">منقضی</span>{% endif %}
+            {% else %}—{% endif %}
+          </td>
+          <td>{{ row['game_username'] or '—' }}</td>
+          <td>
+            {% set st2 = sub_status_of(row) %}
+            <span class="badge {{ STATUS_BADGES[st2] }}">{{ STATUS_LABELS[st2] }}</span>
+          </td>
+          <td>{{ row['last_login']|fa_datetime }}</td>
+          <td>
+            {% if not row['is_admin'] %}
+            <div class="row-actions">
+              <a class="btn btn-outline btn-sm" href="{{ url_for('admin_user_edit', uid=row['id']) }}">ویرایش</a>
+              <form method="post" action="{{ url_for('admin_user_toggle', uid=row['id']) }}">
+                <button class="btn btn-outline btn-sm">{{ 'غیرفعال' if row['status'] == 'active' else 'فعال' }}</button>
+              </form>
+              <form method="post" action="{{ url_for('admin_user_delete', uid=row['id']) }}"
+                    onsubmit="return confirm('کاربر و همه سفارش‌های او حذف شود؟')">
+                <button class="btn btn-danger btn-sm">حذف</button>
+              </form>
+            </div>
+            {% else %}
+            <span class="muted">—</span>
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

@@ -1,0 +1,82 @@
+{% extends "base.html" %}
+{% block title %} — پیشخوان مدیریت{% endblock %}
+{% block content %}
+<h1 class="page-title">پیشخوان مدیریت</h1>
+
+<div class="stats">
+  <div class="stat"><div class="num">{{ stats['users'] }}</div><div class="lbl">کاربر ثبت‌شده</div></div>
+  <div class="stat accent"><div class="num">{{ stats['active'] }}</div><div class="lbl">اشتراک فعال</div></div>
+  <div class="stat danger"><div class="num">{{ stats['expired'] }}</div><div class="lbl">اشتراک منقضی</div></div>
+  <div class="stat warn"><div class="num">{{ stats['pending'] }}</div><div class="lbl">سفارش در انتظار</div></div>
+  <div class="stat info"><div class="num">{{ stats['revenue']|fa_price }}</div><div class="lbl">درآمد کل (تومان)</div></div>
+</div>
+
+<div class="card">
+  <div class="sub-head">
+    <h2>سفارش‌های اخیر</h2>
+    <a class="btn btn-outline btn-sm" href="{{ url_for('admin_orders') }}">همه سفارش‌ها</a>
+  </div>
+  {% if recent %}
+  <div class="tbl-wrap">
+    <table class="tbl">
+      <thead>
+        <tr><th>#</th><th>کاربر</th><th>پلن</th><th>مبلغ (تومان)</th><th>رسید</th><th>تاریخ</th><th>وضعیت</th><th>عملیات</th></tr>
+      </thead>
+      <tbody>
+        {% for o in recent %}
+        <tr>
+          <td>{{ o['id'] }}</td>
+          <td>{{ o['username'] or '—' }}</td>
+          <td>{{ o['plan_name'] or '—' }}</td>
+          <td>{{ o['amount']|fa_price }}</td>
+          <td><span class="mono">{{ o['receipt'] }}</span></td>
+          <td>{{ o['created_at']|fa_datetime }}</td>
+          <td><span class="badge {{ ORDER_BADGES[o['status']] }}">{{ ORDER_LABELS[o['status']] }}</span></td>
+          <td>
+            {% if o['status'] == 'pending' %}
+            <div class="row-actions">
+              <form method="post" action="{{ url_for('admin_order_approve', oid=o['id']) }}">
+                <button class="btn btn-primary btn-sm">تایید</button>
+              </form>
+              <form method="post" action="{{ url_for('admin_order_reject', oid=o['id']) }}">
+                <button class="btn btn-danger btn-sm">رد</button>
+              </form>
+            </div>
+            {% else %}<span class="muted">بررسی شده</span>{% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="muted">هنوز سفارشی ثبت نشده است.</p>
+  {% endif %}
+</div>
+
+<div class="card">
+  <h2>اشتراک‌های در حال انقضا (۷ روز آینده)</h2>
+  {% if expiring %}
+  <div class="tbl-wrap">
+    <table class="tbl">
+      <thead>
+        <tr><th>کاربر</th><th>پلن</th><th>تاریخ انقضا</th><th>روز باقی‌مانده</th><th>اکانت بازی</th></tr>
+      </thead>
+      <tbody>
+        {% for row in expiring %}
+        <tr>
+          <td>{{ row['username'] }}</td>
+          <td>{{ row['plan_name'] or '—' }}</td>
+          <td>{{ row['expires_at']|fa_date }}</td>
+          <td><span class="badge badge-warn">{{ row['days'] }} روز</span></td>
+          <td>{{ row['game_username'] or '—' }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="muted">در ۷ روز آینده هیچ اشتراکی منقضی نمی‌شود.</p>
+  {% endif %}
+</div>
+{% endblock %}

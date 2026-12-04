@@ -6,3 +6,7 @@ screenshots/
 .DS_Store
 # 含账号密码的本地配置, 永远不要提交
 config.json
+# Panel local data (فایل‌های محلی پنل - کامیت نشود)
+panel/panel.db
+panel/.secret_key
+nohup.out

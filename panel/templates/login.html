@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %} — ورود{% endblock %}
+{% block content %}
+<div class="auth-wrap">
+  <div class="card auth-card">
+    <div class="auth-logo">3N</div>
+    <h1>ورود به پنل</h1>
+    <p class="muted">برای مشاهده وضعیت اشتراک و مدیریت حساب وارد شوید.</p>
+    <form method="post" class="form">
+      <div class="field">
+        <label>نام کاربری</label>
+        <input name="username" required autofocus autocomplete="username" placeholder="نام کاربری شما">
+      </div>
+      <div class="field">
+        <label>رمز عبور</label>
+        <input type="password" name="password" required autocomplete="current-password" placeholder="رمز عبور">
+      </div>
+      <button class="btn btn-primary btn-block">ورود</button>
+    </form>
+    <p class="auth-hint muted">مدیر پنل؟ با حساب مدیریتی وارد شوید تا به پیشخوان مدیریت دسترسی بگیرید.</p>
+  </div>
+</div>
+{% endblock %}

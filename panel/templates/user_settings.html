@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block title %} — تنظیمات{% endblock %}
+{% block content %}
+<h1 class="page-title">تنظیمات حساب</h1>
+<div class="grid grid-2">
+  <div class="card">
+    <h2>اکانت بازی</h2>
+    <p class="muted">نام کاربری اکانت ۳ناشن خود را ثبت کنید تا پشتیبانی، ربات را روی اکانت شما تنظیم کند. رمز اکانت بازی را در پنل وارد نکنید؛ فقط از طریق پشتیبانی هماهنگ کنید.</p>
+    <form method="post" class="form">
+      <div class="field">
+        <label>نام کاربری اکانت بازی</label>
+        <input name="game_username" value="{{ u['game_username'] }}" placeholder="مثلاً: mygame123">
+      </div>
+      <button class="btn btn-primary">ذخیره اکانت بازی</button>
+    </form>
+  </div>
+  <div class="card">
+    <h2>تغییر رمز عبور</h2>
+    <form method="post" class="form">
+      <div class="field">
+        <label>رمز عبور فعلی</label>
+        <input type="password" name="current_password" autocomplete="current-password">
+      </div>
+      <div class="field">
+        <label>رمز عبور جدید (حداقل ۶ کاراکتر)</label>
+        <input type="password" name="new_password" autocomplete="new-password">
+      </div>
+      <div class="field">
+        <label>تکرار رمز عبور جدید</label>
+        <input type="password" name="new_password2" autocomplete="new-password">
+      </div>
+      <button class="btn btn-primary">تغییر رمز عبور</button>
+    </form>
+  </div>
+</div>
+{% endblock %}

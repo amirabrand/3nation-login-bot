@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block title %} — {{ 'پلن جدید' if is_new else 'ویرایش پلن' }}{% endblock %}
+{% block content %}
+<div class="toolbar">
+  <h1 class="page-title">{{ 'افزودن پلن جدید' if is_new else 'ویرایش پلن: ' + plan['name'] }}</h1>
+  <a class="btn btn-outline" href="{{ url_for('admin_plans') }}">بازگشت</a>
+</div>
+<div class="card">
+  <form method="post" class="form form-wide">
+    <div class="form-row">
+      <div class="field">
+        <label>نام پلن</label>
+        <input name="name" required value="{{ plan['name'] if plan else '' }}" placeholder="مثلاً: پلن دو‌ماهه ویژه">
+      </div>
+      <div class="field">
+        <label>قیمت (تومان)</label>
+        <input name="price" type="number" min="0" step="1000" required value="{{ plan['price'] if plan else 0 }}">
+      </div>
+      <div class="field">
+        <label>مدت اعتبار (روز)</label>
+        <input name="duration_days" type="number" min="1" required value="{{ plan['duration_days'] if plan else 30 }}">
+      </div>
+    </div>
+    <div class="field">
+      <label>توضیحات (نمایش داده می‌شود در صفحه خرید)</label>
+      <textarea name="description" placeholder="مثلاً: دسترسی کامل به ربات + پشتیبانی اولویت‌دار">{{ plan['description'] if plan else '' }}</textarea>
+    </div>
+    <label class="check-line">
+      <input type="checkbox" name="is_active" {{ 'checked' if not plan or plan['is_active'] }}>
+      <span>فعال در فروش (قابل مشاهده برای کاربران)</span>
+    </label>
+    <button class="btn btn-primary">ذخیره</button>
+  </form>
+</div>
+{% endblock %}

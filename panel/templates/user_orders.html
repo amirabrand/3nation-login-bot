@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %} — سفارش‌های من{% endblock %}
+{% block content %}
+<h1 class="page-title">سفارش‌های من</h1>
+<div class="card">
+  {% if orders %}
+  <div class="tbl-wrap">
+    <table class="tbl">
+      <thead>
+        <tr><th>#</th><th>پلن</th><th>مبلغ (تومان)</th><th>کد پیگیری</th><th>تاریخ ثبت</th><th>وضعیت</th><th>پاسخ مدیر</th></tr>
+      </thead>
+      <tbody>
+        {% for o in orders %}
+        <tr>
+          <td>{{ o['id'] }}</td>
+          <td>{{ o['plan_name'] or '—' }}</td>
+          <td>{{ o['amount']|fa_price }}</td>
+          <td><span class="mono">{{ o['receipt'] }}</span></td>
+          <td>{{ o['created_at']|fa_datetime }}</td>
+          <td><span class="badge {{ ORDER_BADGES[o['status']] }}">{{ ORDER_LABELS[o['status']] }}</span></td>
+          <td class="muted">{{ o['admin_note'] or '—' }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="muted">هنوز سفارشی ثبت نکرده‌اید. <a href="{{ url_for('user_plans') }}">مشاهده پلن‌ها</a></p>
+  {% endif %}
+</div>
+{% endblock %}

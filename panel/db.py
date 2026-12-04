@@ -27,6 +27,7 @@ CREATE TABLE IF NOT EXISTS users (
     expires_at TEXT,
     game_username TEXT NOT NULL DEFAULT '',
     game_password TEXT NOT NULL DEFAULT '',
+    telegram_chat_id TEXT NOT NULL DEFAULT '',
     is_admin INTEGER NOT NULL DEFAULT 0,
     status TEXT NOT NULL DEFAULT 'active',
     note TEXT NOT NULL DEFAULT '',
@@ -56,6 +57,8 @@ DEFAULT_SETTINGS = {
     "card_holder": "نام صاحب کارت",
     "telegram_id": "@your_support",
     "support_note": "پس از واریز، کد پیگیری را در فرم پایین ثبت کنید. سفارش‌ها حداکثر تا ۱۲ ساعت بررسی و تایید می‌شوند.",
+    "tg_bot_token": "",
+    "tg_admin_chat_id": "",
 }
 
 DEFAULT_PLANS = [
@@ -98,6 +101,7 @@ def init_db():
     try:
         conn.executescript(SCHEMA)
         _ensure_column(conn, "users", "game_password", "game_password TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "users", "telegram_chat_id", "telegram_chat_id TEXT NOT NULL DEFAULT ''")
         if conn.execute("SELECT 1 FROM users WHERE is_admin = 1 LIMIT 1").fetchone() is None:
             conn.execute(
                 "INSERT INTO users (username, password_hash, is_admin, status, created_at) "

@@ -22,7 +22,11 @@ Usage:
     python3 bot.py --debug         # save more intermediate screenshots
     python3 bot.py --legacy        # old fixed-coordinates mode (only for debugging)
 
-Exit codes:  0 = login successful    2 = login failed    3 = invalid subscription    4 = numpy/Pillow missing
+After login the bot detects the «انتخاب جهان» (world selection) screen, clicks one of
+the user's worlds (config world_select: first | last | 1-based index, env T3N_WORLD),
+waits for the world to load and takes survey screenshots of the city view.
+
+Exit codes:  0 = login (and world entry) successful    2 = login/world-entry failed    3 = invalid subscription    4 = numpy/Pillow missing
 """
 
 import argparse
@@ -69,6 +73,11 @@ DEFAULT_CONFIG = {
     "flutter_wait_seconds": 25,
     "after_login_wait_seconds": 20,
     "typing_delay_ms": 55,
+    # World selection (انتخاب جهان) screen after login:
+    "auto_enter_world": True,        # after login, automatically click into one of your worlds
+    "world_select": "first",         # first | last | 1-based index ("2" = your 2nd world)
+    "world_load_wait_seconds": 120,  # max wait for the game world to load after the click
+    "in_game_survey_seconds": 90,    # stay in the game N seconds taking survey screenshots (0 = exit right away)
     # Subscription license verification endpoint (sales panel). Leave empty = skip verification (purely local use).
     # Bots launched by the panel receive it automatically via environment variables; for manual runs fill in
     # http://127.0.0.1:5001/api/license together with T3N_LICENSE_USER / T3N_LICENSE_PASSWORD.
@@ -104,6 +113,13 @@ def load_config() -> dict:
     cfg["username"] = os.environ.get("T3N_USERNAME", cfg.get("username", ""))
     cfg["password"] = os.environ.get("T3N_PASSWORD", cfg.get("password", ""))
     cfg["license_url"] = os.environ.get("T3N_LICENSE_URL", cfg.get("license_url", ""))
+    # world selection overrides (useful for per-user settings from the panel)
+    wsel = os.environ.get("T3N_WORLD", "").strip().lower()
+    if wsel:
+        cfg["world_select"] = wsel
+    aew = os.environ.get("T3N_AUTO_ENTER_WORLD", "").strip().lower()
+    if aew:
+        cfg["auto_enter_world"] = aew not in ("0", "false", "no", "off")
     return cfg
 
 
@@ -247,6 +263,59 @@ def has_error(img, cx: int) -> bool:
 def form_present(img, cx: int) -> bool:
     u, p, _ = detect_form(img, cx)
     return u is not None and p is not None
+
+
+# ---------------------------------------------------------------- world selection
+
+def _warm_lines(img, x0: int, x1: int, y0: int, y1: int, min_count: int):
+    """y centers of thin horizontal gold lines (>= min_count warm px wide) inside a band."""
+    band = img[y0:y1, x0:x1]
+    r, g, b = band[:, :, 0], band[:, :, 1], band[:, :, 2]
+    gold = (r > 120) & (r > b + 35) & (g > r - 60) & (g < r + 10)
+    counts = gold.sum(axis=1)
+    runs = []
+    for y, c in enumerate(counts):
+        if c >= min_count:
+            if runs and y - runs[-1][1] <= 3:
+                runs[-1][1] = y
+            else:
+                runs.append([y, y])
+    return [y0 + (a + bb) // 2 for a, bb in runs if (bb - a) <= 4]
+
+
+def detect_world_cards(img):
+    """Detects the user's world cards on the «انتخاب جهان» screen.
+
+    Each card in the «جهان‌های شما» section is framed by two wide thin gold
+    lines ~40-90px apart (measured on a real 1280x800 screenshot:
+    card1 y=95..167, card2 y=178..249; border ~370px wide at x=430..855).
+    Returns the list of card y-centers (empty if this is not the world screen).
+    """
+    ys = _warm_lines(img, 430, 855, 80, 280, 300)
+    centers = []
+    i = 0
+    while i + 1 < len(ys):
+        if 40 <= ys[i + 1] - ys[i] <= 90:
+            centers.append((ys[i] + ys[i + 1]) // 2)
+            i += 2
+        else:
+            i += 1
+    return centers
+
+
+def pick_world_index(centers, sel: str) -> int:
+    """Maps world_select ('first' | 'last' | '2') to a 0-based index."""
+    sel = (sel or "first").strip().lower()
+    if sel.isdigit():
+        return max(1, min(int(sel), len(centers))) - 1
+    if sel == "last":
+        return len(centers) - 1
+    return 0
+
+
+def screen_diff(a, b) -> float:
+    """Mean absolute pixel difference between two screenshots (downsampled)."""
+    return float(np.abs(a[::4, ::4] - b[::4, ::4]).mean())
 
 
 # ---------------------------------------------------------------- typing
@@ -484,16 +553,66 @@ def run_login(cfg: dict, debug: bool = False) -> tuple:
                 shot(page, "95_fail_stuck")
                 return False, "stuck"
 
-            # 5) wait to enter the game
-            log("Login submitted! Waiting to enter the game...")
+            # 5) wait for the world-selection screen (انتخاب جهان)
+            log("Login submitted! Waiting for the world selection screen...")
+            pre_select = img
+            cards = []
             total = int(cfg["after_login_wait_seconds"])
+            deadline = time.time() + max(5, total)
+            while True:
+                time.sleep(3)
+                img = grab(page)
+                cards = detect_world_cards(img)
+                if cards or time.time() >= deadline:
+                    break
+            if not cards:
+                shot(page, "06_after_login")
+                log("The «انتخاب جهان» screen was not detected — the game may have entered a world directly.")
+                time.sleep(15)
+                shot(page, "09_in_game")
+                return True, "success_no_world_screen"
+            shot(page, "05_world_select")
+            log(f"The «انتخاب جهان» screen detected — {len(cards)} of your worlds found.")
+
+            if not cfg.get("auto_enter_world", True):
+                return True, "success"
+
+            # 6) click the configured world
+            idx = pick_world_index(cards, str(cfg.get("world_select", "first")))
+            cy = cards[idx]
+            log(f"Clicking your world #{idx + 1} ({cx},{cy})")
+            page.mouse.click(cx, cy)
+            time.sleep(2.5)
+            shot(page, "07_world_selected")
+
+            # 7) wait for the game world to load
+            log("World selected; waiting for the game to load...")
+            total = int(cfg["world_load_wait_seconds"])
+            entered = False
             waited = 0
             while waited < total:
-                step = min(10, total - waited)
+                step = min(15, total - waited)
                 time.sleep(step)
                 waited += step
-            shot(page, "06_after_login")
-            return True, "success"
+                img = grab(page)
+                if not detect_world_cards(img) and screen_diff(img, pre_select) > 6:
+                    entered = True
+                    break
+            if not entered:
+                shot(page, "93_world_load_timeout")
+                return False, "world_load_failed"
+            log(f"The game world has loaded (~{waited}s).")
+
+            # 8) survey screenshots of the city view (input for the upgrade automation)
+            survey = int(cfg.get("in_game_survey_seconds", 90))
+            shot(page, "09_in_game")
+            prev = 0
+            for m in (45, 90):
+                if m <= survey:
+                    time.sleep(m - prev)
+                    prev = m
+                    shot(page, f"10_in_game_{m}s")
+            return True, "world_entered"
         finally:
             browser.close()
 
@@ -541,7 +660,7 @@ CALIBRATOR_HTML = """<!doctype html>
    const r=img.getBoundingClientRect();
    const x=Math.round((e.clientX-r.left)*img.naturalWidth/r.width);
    const y=Math.round((e.clientY-r.top)*img.naturalHeight/r.height);
-   out.textContent='Click coordinates: x='+x+', y='+y+'\\nImage size: '+img.naturalWidth+' x '+img.naturalHeight;
+   out.textContent='Click coordinates: x='+x+', y='+y+'\nImage size: '+img.naturalWidth+' x '+img.naturalHeight;
    if(navigator.clipboard)navigator.clipboard.writeText('{"x": '+x+', "y": '+y+'}');
  };
 </script></body></html>"""
@@ -578,10 +697,13 @@ def main():
     ok, detail = run_login(cfg, debug=args.debug)
     result_map = {
         "success": "Login successful!",
+        "world_entered": "Login and world entry successful!",
+        "success_no_world_screen": "Login successful — but the world selection screen was not found (probably entered a world directly; see screenshots).",
         "wrong_credentials": "Login failed — game username or password is incorrect.",
         "not_detected": "Login failed — the login form was not found (see screenshots/90_fail_no_form.png).",
         "type_failed": "Login failed — the input field could not be focused/filled (see screenshots).",
         "stuck": "Login failed — the form remained open after submit (see screenshots/95_fail_stuck.png).",
+        "world_load_failed": "The world was clicked but the game did not finish loading (see screenshots/93_world_load_timeout.png).",
     }
     log("Result: " + result_map.get(detail, detail))
     sys.exit(0 if ok else 2)

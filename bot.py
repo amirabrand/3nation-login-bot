@@ -24,7 +24,7 @@ Usage:
 
 After login the bot detects the «انتخاب جهان» (world selection) screen, clicks one of
 the user's worlds (config world_select: first | last | 1-based index, env T3N_WORLD),
-waits for the world to load and takes survey screenshots of the city view.
+waits for the world to load and runs the in-game upgrade automation (ارتقا).
 
 Exit codes:  0 = login (and world entry) successful    2 = login/world-entry failed    3 = invalid subscription    4 = numpy/Pillow missing
 """
@@ -78,6 +78,13 @@ DEFAULT_CONFIG = {
     "world_select": "first",         # first | last | 1-based index ("2" = your 2nd world)
     "world_load_wait_seconds": 120,  # max wait for the game world to load after the click
     "in_game_survey_seconds": 90,    # stay in the game N seconds taking survey screenshots (0 = exit right away)
+    # In-game upgrade automation (ارتقا): after entering the world, repeatedly click
+    # upgrade opportunities — tutorial buttons, highlighted buildings, and the GREEN
+    # «ارتقاء» button inside building panels.
+    "auto_upgrade": True,           # run the upgrade loop after entering the world
+    "upgrade_rounds": 15,           # max loop iterations (clicks/actions)
+    "upgrade_idle_rounds": 3,       # consecutive rounds with nothing found before stopping
+    "upgrade_total_seconds": 600,   # overall time budget for the upgrade loop
     # Subscription license verification endpoint (sales panel). Leave empty = skip verification (purely local use).
     # Bots launched by the panel receive it automatically via environment variables; for manual runs fill in
     # http://127.0.0.1:5001/api/license together with T3N_LICENSE_USER / T3N_LICENSE_PASSWORD.
@@ -120,6 +127,9 @@ def load_config() -> dict:
     aew = os.environ.get("T3N_AUTO_ENTER_WORLD", "").strip().lower()
     if aew:
         cfg["auto_enter_world"] = aew not in ("0", "false", "no", "off")
+    au = os.environ.get("T3N_AUTO_UPGRADE", "").strip().lower()
+    if au:
+        cfg["auto_upgrade"] = au not in ("0", "false", "no", "off")
     return cfg
 
 
@@ -192,31 +202,60 @@ def detect_form(img, cx: int):
     """Detects the two input fields + buttons from the screenshot.
 
     Returns (username_rect, password_rect, button_ys) or (None, None, button_ys).
-    Field borders are gray when unfocused and turn gold when focused.
+
+    Field borders are gray when unfocused and turn gold when focused. Fields are
+    paired via the small gap between the username field's bottom border and the
+    password field's top border (works even when the fields have different
+    heights). Border runs can merge with label text above a field, so both the
+    top and bottom edges of every run (up to 30 px tall) are used as candidate
+    lines; the gray tolerance is wide enough to survive the brightening caused
+    by a neighbouring focused field.
     """
     btns = _gold_buttons(img, cx)
-    strip = img[300:700, cx - 170: cx + 160]
+    strip = img[300:700, cx - 170:cx + 160]
     r, g, b = strip[:, :, 0], strip[:, :, 1], strip[:, :, 2]
     mx = np.maximum(np.maximum(r, g), b)
     mn = np.minimum(np.minimum(r, g), b)
     gray = (
-        (np.abs(r - 35) <= 13) & (np.abs(g - 38) <= 13) & (np.abs(b - 44) <= 13)
+        (np.abs(r - 35) <= 15) & (np.abs(g - 38) <= 15) & (np.abs(b - 44) <= 15)
         & ((mx - mn) <= 12)
     )
     goldthin = (r > 170) & (g > 120) & (b < 130) & (r > b + 70)
     border = gray | goldthin
     counts = border.sum(axis=1)
     rows = [y for y, c in enumerate(counts) if c >= 280]
-    lines = []
+    runs = []
     for y in rows:
-        if lines and y - lines[-1][1] <= 3:
-            lines[-1][1] = y
+        if runs and y - runs[-1][1] <= 3:
+            runs[-1][1] = y
         else:
-            lines.append([y, y])
-    # only thin lines (<=4px) — buttons/underlines are taller
-    ys = [300 + (a + b) // 2 for a, b in lines if (b - a) <= 4]
+            runs.append([y, y])
+    # candidate lines: top and bottom edges of every run up to 30 px tall
+    # (taller runs are buttons / decorations)
+    ys = []
+    for a, bb in runs:
+        if (bb - a) <= 30:
+            ys.append(300 + a)
+            if bb > a:
+                ys.append(300 + bb)
+    ys = sorted(set(ys))
     if len(ys) < 4:
         return None, None, btns
+
+    # junction-based pairing: two consecutive lines 4..30 px apart are the
+    # username field's bottom border + the password field's top border; the
+    # username field extends to the nearest line 25..75 px above the junction
+    # and the password field to the nearest line 25..75 px below it.
+    for i in range(len(ys) - 1):
+        gap = ys[i + 1] - ys[i]
+        if not (4 <= gap <= 30):
+            continue
+        u_top = next((y for y in reversed(ys[:i]) if 25 <= ys[i] - y <= 75), None)
+        p_bot = next((y for y in ys[i + 2:] if 25 <= y - ys[i + 1] <= 75), None)
+        if u_top is not None and p_bot is not None:
+            return (u_top, ys[i]), (ys[i + 1], p_bot), btns
+
+    # fallback: old strict symmetric geometry on the first four lines
     u0, u1, p0, p1 = ys[0], ys[1], ys[2], ys[3]
     ok = (
         25 <= (u1 - u0) <= 70
@@ -240,11 +279,11 @@ def field_text_px(img, rect, cx: int) -> int:
 
 
 def field_focused(img, rect, cx: int) -> bool:
-    """When focused, the field border turns gold."""
-    for row in (rect[0], rect[0] + 1, rect[0] - 1):
-        if row < 0 or row >= img.shape[0]:
-            continue
-        strip = img[row, cx - 170: cx + 160]
+    """When focused, the field border turns gold (check both edges of the field)."""
+    rows = list(range(max(0, rect[0] - 1), min(img.shape[0], rect[0] + 4)))
+    rows += list(range(max(0, rect[1] - 3), min(img.shape[0], rect[1] + 2)))
+    for row in rows:
+        strip = img[row, cx - 170:cx + 160]
         r, g, b = strip[:, 0], strip[:, 1], strip[:, 2]
         gold = (r > 170) & (g > 120) & (b < 130) & (r > b + 70)
         if int(gold.sum()) >= 200:
@@ -316,6 +355,234 @@ def pick_world_index(centers, sel: str) -> int:
 def screen_diff(a, b) -> float:
     """Mean absolute pixel difference between two screenshots (downsampled)."""
     return float(np.abs(a[::4, ::4] - b[::4, ::4]).mean())
+
+
+# ---------------------------------------------------------------- in-game upgrades
+
+def _strict_gold(r, g, b):
+    """Solid bright-gold pixels (button fills like «ادامه», highlight glows)."""
+    return (r > 170) & (g > 120) & (b < 130) & (r > b + 70)
+
+
+def _dim_gold(r, g, b):
+    """Dim warm-gold pixels (outlined tutorial action buttons «روی ... بزنید»,
+    gold text on dark dialog background)."""
+    return (r >= 120) & (r <= 210) & (g >= 95) & (g <= 190) & (b <= 130) & (r > b + 45)
+
+
+def _button_box(img, x0, x1, y0, y1, mask_fn, run_min=40, run_max=170,
+                min_rows=14, gap=8):
+    """Finds a SOLID button inside a region: rows whose longest contiguous
+    mask-run is run_min..run_max px wide are stacked (gap px apart) into boxes;
+    the box with the most rows wins. Wide flat runs (dialog borders, 200+ px)
+    are excluded automatically. Returns (cx, cy) or None.
+    Measured on real screenshots: welcome-dialog «ادامه» fill x485-560 y409-445,
+    tutorial «روی معماری بزنید» outline x484-615 y226-254."""
+    band = img[y0:y1, x0:x1]
+    r, g, b = band[:, :, 0], band[:, :, 1], band[:, :, 2]
+    m = mask_fn(r, g, b)
+    rows = []
+    for yy in range(m.shape[0]):
+        xs = np.nonzero(m[yy])[0]
+        if len(xs) == 0:
+            continue
+        splits = np.split(xs, np.nonzero(np.diff(xs) > 4)[0] + 1)
+        run = max(splits, key=len)
+        if run_min <= len(run) <= run_max:
+            rows.append((yy, int(run[0]), int(run[-1])))
+    if not rows:
+        return None
+    groups, cur = [], [rows[0]]
+    for row in rows[1:]:
+        if row[0] - cur[-1][0] <= gap:
+            cur.append(row)
+        else:
+            groups.append(cur)
+            cur = [row]
+    groups.append(cur)
+    best = None
+    for gr in groups:
+        if len(gr) < min_rows:
+            continue
+        y_a, y_b = gr[0][0], gr[-1][0]
+        lx = min(rr[1] for rr in gr)
+        rx = max(rr[2] for rr in gr)
+        score = len(gr) * (rx - lx)
+        if best is None or score > best[0]:
+            best = (score, x0 + (lx + rx) // 2, y0 + (y_a + y_b) // 2)
+    if best is None:
+        return None
+    return best[1], best[2]
+
+
+def _dialog_edame(img):
+    """Bright gold «ادامه» button of the blocking welcome/tutorial dialog
+    (measured: x485-560, y409-445 on the 1280x800 layout). Returns (x, y)/None."""
+    return _button_box(img, 470, 700, 380, 470, _strict_gold, 40, 170, 14)
+
+
+def _tutorial_action(img):
+    """Dim-gold outlined tutorial action button («روی معماری بزنید» etc.).
+    Measured on the real dialog: the button's TOP BORDER is a 122px dim-gold
+    run at y225 (x492-613); fill/text rows are too sparse for long runs, so a
+    single qualifying row is accepted and the click lands 15px below it (inside
+    the button). The dialog's own bottom border is 195+ px wide -> excluded by
+    run_max; the sidebar's 1px gold column -> excluded by run_min.
+    Returns (x, y)/None."""
+    x0, x1, y0, y1 = 460, 680, 185, 285
+    band = img[y0:y1, x0:x1]
+    r, g, b = band[:, :, 0], band[:, :, 1], band[:, :, 2]
+    m = _dim_gold(r, g, b)
+    for yy in range(m.shape[0]):
+        if y0 + yy > 260:
+            break
+        xs = np.nonzero(m[yy])[0]
+        if len(xs) == 0:
+            continue
+        splits = np.split(xs, np.nonzero(np.diff(xs) > 4)[0] + 1)
+        run = max(splits, key=len)
+        if 35 <= len(run) <= 170:
+            cx = x0 + (int(run[0]) + int(run[-1])) // 2
+            if 480 <= cx <= 650:
+                return (cx, y0 + yy + 15)
+    return None
+
+
+def _highlighted_building(img):
+    """Largest strict-gold cluster on the city map = the tutorial-highlighted
+    building (gold glow + arrow, measured ~x635-726 y339-520). Wide clusters
+    (dialog borders) are rejected. Returns (x, y)/None."""
+    x0, x1, y0, y1 = 500, 860, 290, 540
+    band = img[y0:y1, x0:x1]
+    r, g, b = band[:, :, 0], band[:, :, 1], band[:, :, 2]
+    gold = _strict_gold(r, g, b)
+    ys, xs = np.nonzero(gold)
+    if len(xs) < 400:
+        return None
+    boxes = []
+    for y, x in zip(ys.tolist(), xs.tolist()):
+        placed = False
+        for bx in boxes:
+            if bx[0] - 14 <= y <= bx[1] + 14 and bx[2] - 14 <= x <= bx[3] + 14:
+                bx[0] = min(bx[0], y); bx[1] = max(bx[1], y)
+                bx[2] = min(bx[2], x); bx[3] = max(bx[3], x); bx[4] += 1
+                placed = True
+                break
+        if not placed:
+            boxes.append([y, y, x, x, 1])
+    big = [bx for bx in boxes if bx[4] >= 400]
+    if not big:
+        return None
+    bx = max(big, key=lambda t: t[4])
+    if (bx[3] - bx[2]) > 220 or (bx[1] - bx[0]) > 260:
+        return None  # a dialog border, not a building glow
+    return (x0 + (bx[2] + bx[3]) // 2, y0 + (bx[0] + bx[1]) // 2)
+
+
+def _green_upgrade_button(img):
+    """Center of the GREEN «ارتقاء» button at the bottom of an open building
+    panel (measured on the real panel: x623-823, y600-661). Returns (x, y)/None."""
+    x0, x1, y0, y1 = 590, 835, 545, 690
+    band = img[y0:y1, x0:x1]
+    r, g, b = band[:, :, 0], band[:, :, 1], band[:, :, 2]
+    green = (g > 110) & (g > r + 35) & (g > b + 35)
+    ys, xs = np.nonzero(green)
+    if len(xs) < 3000:
+        return None
+    if (xs.max() - xs.min()) < 140 or (ys.max() - ys.min()) < 30:
+        return None
+    # a solid button has many wide green rows (terrain/grass matches are patchy)
+    wide_rows = int((green.sum(axis=1) >= 150).sum())
+    if wide_rows < 20:
+        return None
+    return (x0 + int(xs.mean()), y0 + int(ys.mean()))
+
+
+# panel close ✕ (verified on the real building panel header: circle center ~480,197,
+# glyph cream rgb(216,200,154) at x473-487 y191-202)
+PANEL_CLOSE_XY = (480, 197)
+
+
+def run_upgrade_loop(page, cfg: dict, debug: bool = False) -> int:
+    """In-game upgrade automation (ارتقا): repeatedly finds and clicks upgrade
+    opportunities until nothing is found (or a budget is exhausted):
+
+        1. GREEN «ارتقاء» button inside an open building panel  -> click = upgrade
+        2. if a panel is open but has no green button -> close it (✕)
+        3. bright-gold «ادامه» button of a blocking dialog (خیرم باشید!)
+        4. dim-gold tutorial action button («روی ... بزنید»)    -> marks a building
+        5. gold-glow highlighted building on the city map       -> opens its panel
+
+    Returns the number of upgrades started.
+    """
+    rounds = int(cfg.get("upgrade_rounds", 15))
+    idle_limit = int(cfg.get("upgrade_idle_rounds", 3))
+    budget = int(cfg.get("upgrade_total_seconds", 600))
+    started = 0
+    idle = 0
+    maybe_panel = False  # a building panel was opened recently and may still be open
+    t0 = time.time()
+    log("Upgrade automation (ارتقا) started ...")
+    for rnd in range(rounds):
+        if time.time() - t0 > budget:
+            log("Upgrade automation: time budget reached.")
+            break
+        img = grab(page)
+        # 1) GREEN «ارتقاء» button in an open building panel
+        c = _green_upgrade_button(img)
+        if c:
+            log(f"Upgrade round {rnd + 1}: «ارتقاء» button at {c} — clicking.")
+            page.mouse.click(*c)
+            started += 1
+            time.sleep(4.0)
+            shot(page, f"20_upgrade_{started}")
+            maybe_panel = True   # the panel may stay open (timer / next level)
+            idle = 0
+            continue
+        # 2) a panel seems open but offers no (affordable) upgrade -> close it
+        if maybe_panel:
+            log(f"Upgrade round {rnd + 1}: panel open without an upgrade button — closing (✕).")
+            page.mouse.click(*PANEL_CLOSE_XY)
+            time.sleep(2.0)
+            maybe_panel = False
+            idle += 1
+            if idle >= idle_limit:
+                log("Upgrade automation: no more upgrade opportunities found.")
+                break
+            continue
+        # 3) bright-gold «ادامه» button of a blocking dialog
+        c = _dialog_edame(img)
+        if c:
+            log(f"Upgrade round {rnd + 1}: dialog «ادامه» button at {c} — clicking.")
+            page.mouse.click(*c)
+            time.sleep(2.5)
+            idle = 0
+            continue
+        # 4) dim-gold tutorial action button («روی ... بزنید»)
+        c = _tutorial_action(img)
+        if c:
+            log(f"Upgrade round {rnd + 1}: tutorial action button at {c} — clicking.")
+            page.mouse.click(*c)
+            time.sleep(3.0)
+            idle = 0
+            continue
+        # 5) gold-glow highlighted building on the map
+        c = _highlighted_building(img)
+        if c:
+            log(f"Upgrade round {rnd + 1}: highlighted building at {c} — clicking.")
+            page.mouse.click(*c)
+            time.sleep(3.0)
+            maybe_panel = True   # this opens the building's panel
+            idle = 0
+            continue
+        # 6) nothing found
+        idle += 1
+        if idle >= idle_limit:
+            log("Upgrade automation: no more upgrade opportunities found.")
+            break
+        time.sleep(2.0)
+    log(f"Upgrade automation finished — {started} upgrade(s) started.")
+    return started
 
 
 # ---------------------------------------------------------------- typing
@@ -484,137 +751,161 @@ def _legacy_login(page, cfg: dict, debug: bool) -> tuple:
     return True, "legacy_done"
 
 
-def run_login(cfg: dict, debug: bool = False) -> tuple:
-    """Executes the login flow. Returns (successful, result_code)."""
+def run_login(cfg: dict, debug: bool = False, page=None) -> tuple:
+    """Executes the login flow. Returns (successful, result_code).
+
+    If a live `page` is passed (browser already on the game URL), the flow runs
+    on that page and nothing is closed afterwards — used by the in-game
+    automation (world exploration / upgrades).
+    """
     if not _require_playwright():
         return False, "no_playwright"
-    cx = cfg["viewport"]["width"] // 2
     detect = bool(cfg.get("detect_elements", True))
     if detect and not _require_cv():
         return False, "no_cv"
+    if page is not None:
+        return _login_flow(page, cfg, debug)
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=cfg["headless"])
         try:
             context, page = open_game_page(browser, cfg)
-            shot(page, "01_loaded")
-
-            if not detect:
-                return _legacy_login(page, cfg, debug)
-
-            # 1) entry page → login form
-            if not _open_login_form(page, cfg, debug):
-                shot(page, "90_fail_no_form")
-                return False, "not_detected"
-
-            # 2) username
-            img = grab(page)
-            user_rect, pass_rect, btns = detect_form(img, cx)
-            if not (user_rect and pass_rect and btns):
-                shot(page, "90_fail_detect")
-                return False, "not_detected"
-            if not click_and_type(page, "username", user_rect, cfg["username"], cx, debug):
-                shot(page, "91_fail_username")
-                return False, "type_failed"
-
-            # 3) password (detect again — layout may have shifted)
-            img = grab(page)
-            user_rect2, pass_rect2, btns2 = detect_form(img, cx)
-            if not (user_rect2 and pass_rect2 and btns2):
-                shot(page, "92_fail_redetect")
-                return False, "not_detected"
-            if not click_and_type(page, "password", pass_rect2, cfg["password"], cx, debug):
-                shot(page, "93_fail_password")
-                return False, "type_failed"
-            if debug:
-                shot(page, "04_password_typed")
-
-            # 4) submit (last gold button = «ورود به نبرد»)
-            img = grab(page)
-            _, _, btns3 = detect_form(img, cx)
-            if not btns3:
-                shot(page, "94_fail_no_button")
-                return False, "not_detected"
-            btn_y = btns3[-1]
-            log(f"Clicking the «ورود به نبرد» button ({cx},{btn_y})")
-            page.mouse.click(cx, btn_y)
-            time.sleep(2.5)
-            img = grab(page)
-            if form_present(img, cx):
-                log("The form is still open — pressing Enter as a backup.")
-                page.keyboard.press("Enter")
-                time.sleep(3)
-                img = grab(page)
-            shot(page, "05_submitted")
-
-            if form_present(img, cx):
-                if has_error(img, cx):
-                    log("Error message shown: username or password is incorrect.")
-                    return False, "wrong_credentials"
-                shot(page, "95_fail_stuck")
-                return False, "stuck"
-
-            # 5) wait for the world-selection screen (انتخاب جهان)
-            log("Login submitted! Waiting for the world selection screen...")
-            pre_select = img
-            cards = []
-            total = int(cfg["after_login_wait_seconds"])
-            deadline = time.time() + max(5, total)
-            while True:
-                time.sleep(3)
-                img = grab(page)
-                cards = detect_world_cards(img)
-                if cards or time.time() >= deadline:
-                    break
-            if not cards:
-                shot(page, "06_after_login")
-                log("The «انتخاب جهان» screen was not detected — the game may have entered a world directly.")
-                time.sleep(15)
-                shot(page, "09_in_game")
-                return True, "success_no_world_screen"
-            shot(page, "05_world_select")
-            log(f"The «انتخاب جهان» screen detected — {len(cards)} of your worlds found.")
-
-            if not cfg.get("auto_enter_world", True):
-                return True, "success"
-
-            # 6) click the configured world
-            idx = pick_world_index(cards, str(cfg.get("world_select", "first")))
-            cy = cards[idx]
-            log(f"Clicking your world #{idx + 1} ({cx},{cy})")
-            page.mouse.click(cx, cy)
-            time.sleep(2.5)
-            shot(page, "07_world_selected")
-
-            # 7) wait for the game world to load
-            log("World selected; waiting for the game to load...")
-            total = int(cfg["world_load_wait_seconds"])
-            entered = False
-            waited = 0
-            while waited < total:
-                step = min(15, total - waited)
-                time.sleep(step)
-                waited += step
-                img = grab(page)
-                if not detect_world_cards(img) and screen_diff(img, pre_select) > 6:
-                    entered = True
-                    break
-            if not entered:
-                shot(page, "93_world_load_timeout")
-                return False, "world_load_failed"
-            log(f"The game world has loaded (~{waited}s).")
-
-            # 8) survey screenshots of the city view (input for the upgrade automation)
-            survey = int(cfg.get("in_game_survey_seconds", 90))
-            shot(page, "09_in_game")
-            prev = 0
-            for m in (45, 90):
-                if m <= survey:
-                    time.sleep(m - prev)
-                    prev = m
-                    shot(page, f"10_in_game_{m}s")
-            return True, "world_entered"
+            return _login_flow(page, cfg, debug)
         finally:
             browser.close()
+
+
+def _login_flow(page, cfg: dict, debug: bool) -> tuple:
+    """Login flow on an open page: entry click → form → credentials → submit →
+    world selection → world entry. Returns (ok, detail)."""
+    cx = cfg["viewport"]["width"] // 2
+    detect = bool(cfg.get("detect_elements", True))
+
+    shot(page, "01_loaded")
+
+    if not detect:
+        return _legacy_login(page, cfg, debug)
+
+    # 1) entry page → login form
+    if not _open_login_form(page, cfg, debug):
+        shot(page, "90_fail_no_form")
+        return False, "not_detected"
+
+    # 2) username
+    img = grab(page)
+    user_rect, pass_rect, btns = detect_form(img, cx)
+    if not (user_rect and pass_rect and btns):
+        shot(page, "90_fail_detect")
+        return False, "not_detected"
+    if not click_and_type(page, "username", user_rect, cfg["username"], cx, debug):
+        shot(page, "91_fail_username")
+        return False, "type_failed"
+
+    # 3) password (detect again — layout may have shifted; if the focused
+    #    username field's glow hides the password top border, reuse the first
+    #    detection instead of failing)
+    img = grab(page)
+    user_rect2, pass_rect2, btns2 = detect_form(img, cx)
+    if pass_rect2 is None:
+        pass_rect2, btns2 = pass_rect, btns
+    if not click_and_type(page, "password", pass_rect2, cfg["password"], cx, debug):
+        shot(page, "93_fail_password")
+        return False, "type_failed"
+    if debug:
+        shot(page, "04_password_typed")
+
+    # 4) submit (last gold button = «ورود به نبرد»)
+    img = grab(page)
+    _, _, btns3 = detect_form(img, cx)
+    if not btns3:
+        btns3 = btns2 or btns
+    if not btns3:
+        shot(page, "94_fail_no_button")
+        return False, "not_detected"
+    btn_y = btns3[-1]
+    log(f"Clicking the «ورود به نبرد» button ({cx},{btn_y})")
+    page.mouse.click(cx, btn_y)
+    time.sleep(2.5)
+    img = grab(page)
+    if form_present(img, cx):
+        log("The form is still open — pressing Enter as a backup.")
+        page.keyboard.press("Enter")
+        time.sleep(3)
+        img = grab(page)
+    shot(page, "05_submitted")
+
+    if form_present(img, cx):
+        if has_error(img, cx):
+            log("Error message shown: username or password is incorrect.")
+            return False, "wrong_credentials"
+        shot(page, "95_fail_stuck")
+        return False, "stuck"
+
+    # 5) wait for the world-selection screen (انتخاب جهان)
+    log("Login submitted! Waiting for the world selection screen...")
+    pre_select = img
+    cards = []
+    total = int(cfg["after_login_wait_seconds"])
+    deadline = time.time() + max(5, total)
+    while True:
+        time.sleep(3)
+        img = grab(page)
+        cards = detect_world_cards(img)
+        if cards or time.time() >= deadline:
+            break
+    if not cards:
+        shot(page, "06_after_login")
+        log("The «انتخاب جهان» screen was not detected — the game may have entered a world directly.")
+        time.sleep(15)
+        shot(page, "09_in_game")
+        return True, "success_no_world_screen"
+    shot(page, "05_world_select")
+    log(f"The «انتخاب جهان» screen detected — {len(cards)} of your worlds found.")
+
+    if not cfg.get("auto_enter_world", True):
+        return True, "success"
+
+    # 6) click the configured world
+    idx = pick_world_index(cards, str(cfg.get("world_select", "first")))
+    cy = cards[idx]
+    log(f"Clicking your world #{idx + 1} ({cx},{cy})")
+    page.mouse.click(cx, cy)
+    time.sleep(2.5)
+    shot(page, "07_world_selected")
+
+    # 7) wait for the game world to load
+    log("World selected; waiting for the game to load...")
+    total = int(cfg["world_load_wait_seconds"])
+    entered = False
+    waited = 0
+    while waited < total:
+        step = min(15, total - waited)
+        time.sleep(step)
+        waited += step
+        img = grab(page)
+        if not detect_world_cards(img) and screen_diff(img, pre_select) > 6:
+            entered = True
+            break
+    if not entered:
+        shot(page, "93_world_load_timeout")
+        return False, "world_load_failed"
+    log(f"The game world has loaded (~{waited}s).")
+
+    # 8) city view: survey screenshots, or straight into the upgrade automation
+    if cfg.get("auto_upgrade", True):
+        shot(page, "09_in_game")
+        started = run_upgrade_loop(page, cfg, debug)
+        if started:
+            log(f"{started} upgrade(s) were started in total.")
+        return True, "world_entered"
+    survey = int(cfg.get("in_game_survey_seconds", 90))
+    shot(page, "09_in_game")
+    prev = 0
+    for m in (45, 90):
+        if m <= survey:
+            time.sleep(m - prev)
+            prev = m
+            shot(page, f"10_in_game_{m}s")
+    return True, "world_entered"
 
 
 def calibrate(cfg: dict) -> None:

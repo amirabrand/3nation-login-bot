@@ -26,6 +26,7 @@ Exit codes:  0 = login successful    2 = login failed    3 = invalid subscriptio
 """
 
 import argparse
+import base64
 import io
 import json
 import os
@@ -52,6 +53,11 @@ BASE_DIR = Path(__file__).resolve().parent
 CONFIG_PATH = BASE_DIR / "config.json"
 # Screenshot directory: can be redirected via the T3N_SHOT_DIR environment variable (per-user screenshot isolation in the multi-user panel)
 SCREENSHOT_DIR = Path(os.environ.get("T3N_SHOT_DIR", str(BASE_DIR / "screenshots")))
+
+# Normal screenshot timeout (ms). If Playwright's screenshot hangs (e.g. document.fonts.ready
+# never resolving on Flutter pages — a known cause of "bot stops right after the login step"),
+# we fall back to a raw CDP capture that bypasses the font wait entirely.
+SHOT_TIMEOUT_MS = 15000
 
 DEFAULT_CONFIG = {
     "game_url": "https://3nation.ir/play/",
@@ -111,17 +117,40 @@ def log(msg: str) -> None:
     print(f"[{time.strftime('%H:%M:%S')}] {msg}", flush=True)
 
 
+def _cdp_shot(page) -> bytes:
+    """Raw Chromium screenshot via CDP — bypasses Playwright's document.fonts.ready wait,
+    which can hang forever on Flutter web pages when a font request stalls."""
+    client = page.context.new_cdp_session(page)
+    try:
+        res = client.send("Page.captureScreenshot", {"format": "png"})
+        return base64.b64decode(res["data"])
+    finally:
+        try:
+            client.detach()
+        except Exception:
+            pass
+
+
+def _raw_shot(page) -> bytes:
+    """Screenshot bytes with a hard timeout + CDP fallback (hang-proof)."""
+    try:
+        return page.screenshot(timeout=SHOT_TIMEOUT_MS)
+    except Exception as e:
+        log(f"Warning: normal screenshot failed ({e.__class__.__name__}), using CDP fallback ...")
+        return _cdp_shot(page)
+
+
 def shot(page, name: str) -> Path:
     SCREENSHOT_DIR.mkdir(parents=True, exist_ok=True)
     path = SCREENSHOT_DIR / f"{name}.png"
-    page.screenshot(path=str(path))
+    path.write_bytes(_raw_shot(page))
     log(f"Screenshot saved: screenshots/{name}.png")
     return path
 
 
 def grab(page):
     """Screenshot as a numpy array (for element detection)."""
-    data = page.screenshot()
+    data = _raw_shot(page)
     return np.array(Image.open(io.BytesIO(data)).convert("RGB")).astype(int)
 
 
@@ -292,7 +321,7 @@ def _require_playwright() -> bool:
 
 def _require_cv() -> bool:
     if not HAS_CV:
-        print("Error: numpy/Pillow are not installed. Run: pip install -r requirements.txt")
+        print("Error: numpy/Pillow are not installed. Run: pip install -r requirements.txt first")
         return False
     return True
 

@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-3Nation 登录机器人 - 本地 Web 登录控制台 (UI)
+3Nation Login Bot — Local Web Login Console (UI)
 
-    启动: python ui/app.py   (或项目根目录 ./run.sh)
-    访问: http://localhost:5000
+    Launch: python ui/app.py   (or ./run.sh from the project root)
+    Access: http://localhost:5000
 
-功能: 在线填写账号密码、一键启动/停止登录任务、实时查看日志与最新截图。
-配置统一保存在项目根目录 config.json, 与命令行方式共用。
+Features: fill in username and password online, one-click start/stop of the login task,
+real-time viewing of logs and the latest screenshot.
+Settings are uniformly saved in config.json at the project root, shared with the command-line method.
 """
 
 import subprocess
@@ -20,7 +21,7 @@ from flask import Flask, jsonify, render_template, request, Response
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BASE_DIR))
-import bot  # noqa: E402  复用 bot.py 的配置读写
+import bot  # noqa: E402  reuses bot.py's config read/write
 
 app = Flask(__name__)
 
@@ -36,7 +37,7 @@ state = {
 
 
 def _reader(proc):
-    """后台线程: 读取机器人子进程输出, 写入日志缓冲。"""
+    """Background thread: reads the bot subprocess output, writes to the log buffer."""
     for line in proc.stdout:
         line = line.rstrip()
         if not line:
@@ -50,14 +51,14 @@ def _reader(proc):
         state["running"] = False
         state["exit_code"] = code
         state["finished_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
-        state["logs"].append(f"== 任务结束, 返回码 {code} ==")
+        state["logs"].append(f"== اجرا پایان یافت، کد خروج {code} ==")
 
 
 @app.route("/")
 def index():
     cfg = bot.load_config()
     has_password = bool(cfg.get("password"))
-    cfg["password"] = ""  # 不回显密码
+    cfg["password"] = ""  # the password is not echoed back
     cfg["has_password"] = has_password
     return render_template("index.html", cfg=cfg)
 
@@ -70,7 +71,7 @@ def save():
         if key in data:
             cfg[key] = (data[key] or "").strip()
     pw = data.get("password", "")
-    if pw:  # 留空表示不修改已保存的密码
+    if pw:  # empty means the saved password is not changed
         cfg["password"] = pw
     vp = data.get("viewport") or {}
     try:
@@ -80,17 +81,17 @@ def save():
         pass
     cfg["headless"] = bool(data.get("headless", True))
     bot.save_config(cfg)
-    return jsonify(ok=True, message="配置已保存到 config.json")
+    return jsonify(ok=True, message="تنظیمات در config.json ذخیره شد")
 
 
 @app.route("/start", methods=["POST"])
 def start():
     with state_lock:
         if state["running"]:
-            return jsonify(ok=False, message="已有任务在运行, 请先停止")
+            return jsonify(ok=False, message="یک اجرا در حال انجام است؛ ابتدا آن را متوقف کنید")
         cfg = bot.load_config()
         if not cfg.get("username") or not cfg.get("password"):
-            return jsonify(ok=False, message="请先填写用户名和密码并保存")
+            return jsonify(ok=False, message="ابتدا نام کاربری و رمز عبور را وارد و ذخیره کنید")
         proc = subprocess.Popen(
             [sys.executable, str(BASE_DIR / "bot.py")],
             cwd=str(BASE_DIR),
@@ -108,7 +109,7 @@ def start():
             exit_code=None,
         )
         threading.Thread(target=_reader, args=(proc,), daemon=True).start()
-    return jsonify(ok=True, message="登录任务已启动")
+    return jsonify(ok=True, message="اجرای ورود آغاز شد")
 
 
 @app.route("/stop", methods=["POST"])
@@ -117,8 +118,8 @@ def stop():
         proc = state.get("proc")
         if proc and state["running"]:
             proc.terminate()
-            return jsonify(ok=True, message="已发送停止信号")
-    return jsonify(ok=False, message="当前没有运行中的任务")
+            return jsonify(ok=True, message="سیگنال توقف ارسال شد")
+    return jsonify(ok=False, message="هیچ اجرایی در حال انجام نیست")
 
 
 @app.route("/status")
@@ -144,5 +145,5 @@ def screenshot_latest():
 
 
 if __name__ == "__main__":
-    print("登录控制台地址: http://localhost:5000")
+    print("آدرس کنسول ورود: http://localhost:5000")
     app.run(host="127.0.0.1", port=5000, debug=False)

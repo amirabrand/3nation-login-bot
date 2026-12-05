@@ -7,11 +7,13 @@
   "page_timeout_seconds": 360,
   "flutter_wait_seconds": 25,
   "after_login_wait_seconds": 20,
-  "typing_delay_ms": 60,
+  "typing_delay_ms": 55,
   "license_url": "",
+  "detect_elements": true,
+  "entry_button": {"x": 640, "y": 700},
   "click_positions": {
-    "username_field": {"x": 640, "y": 400},
-    "password_field": {"x": 640, "y": 470},
-    "login_button": {"x": 640, "y": 545}
+    "username_field": {"x": 640, "y": 500},
+    "password_field": {"x": 640, "y": 560},
+    "login_button": {"x": 640, "y": 638}
   }
 }

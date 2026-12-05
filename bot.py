@@ -660,7 +660,7 @@ CALIBRATOR_HTML = """<!doctype html>
    const r=img.getBoundingClientRect();
    const x=Math.round((e.clientX-r.left)*img.naturalWidth/r.width);
    const y=Math.round((e.clientY-r.top)*img.naturalHeight/r.height);
-   out.textContent='Click coordinates: x='+x+', y='+y+'\nImage size: '+img.naturalWidth+' x '+img.naturalHeight;
+   out.textContent='Click coordinates: x='+x+', y='+y+'\\nImage size: '+img.naturalWidth+' x '+img.naturalHeight;
    if(navigator.clipboard)navigator.clipboard.writeText('{"x": '+x+', "y": '+y+'}');
  };
 </script></body></html>"""

@@ -28,7 +28,20 @@ export DEBIAN_FRONTEND=noninteractive
 
 say "[1/7] نصب بسته‌های سیستمی ..."
 apt-get update -y
-apt-get install -y python3 python3-venv python3-pip git curl ca-certificates
+apt-get install -y python3 python3-venv python3-pip git curl ca-certificates libatomic1
+
+# --- swap برای سرورهای کم‌رم (Chromium بدون swap روی سرورهای 1GB کرش می‌کند) ---
+if [ "$(swapon --show 2>/dev/null | wc -l)" -eq 0 ]; then
+  say "ساخت swap 2GB ..."
+  if [ ! -f /swapfile ]; then
+    fallocate -l 2G /swapfile 2>/dev/null \
+      || dd if=/dev/zero of=/swapfile bs=1M count=2048 status=none
+    chmod 600 /swapfile
+    mkswap /swapfile >/dev/null
+    swapon /swapfile || true
+    grep -q '^/swapfile' /etc/fstab || echo '/swapfile none swap sw 0 0' >> /etc/fstab
+  fi
+fi
 
 say "[2/7] دریافت کد پروژه در $INSTALL_DIR ..."
 if [ -d "$INSTALL_DIR/.git" ]; then
@@ -57,6 +70,8 @@ if ! .venv/bin/pip install -r requirements.txt; then
 fi
 
 say "[4/7] نصب Chromium برای Playwright (چند دقیقه طول می‌کشد) ..."
+# libatomic1 تضمین می‌کند که درایور node ی playwright روی ایمیج‌های مینیمال اجرا شود
+ldconfig -p 2>/dev/null | grep -q libatomic || apt-get install -y libatomic1
 if ! .venv/bin/python -m playwright install --with-deps chromium; then
   warn "نصب معمولی ناموفق؛ تلاش با میرور npmmirror ..."
   PLAYWRIGHT_DOWNLOAD_HOST=https://cdn.npmmirror.com/binaries/playwright \

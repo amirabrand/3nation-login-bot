@@ -82,7 +82,7 @@ DEFAULT_CONFIG = {
     # upgrade opportunities — tutorial buttons, highlighted buildings, and the GREEN
     # «ارتقاء» button inside building panels.
     "auto_upgrade": True,           # run the upgrade loop after entering the world
-    "upgrade_rounds": 15,           # max loop iterations (clicks/actions)
+    "upgrade_rounds": 25,           # max loop iterations (clicks/actions)
     "upgrade_idle_rounds": 3,       # consecutive rounds with nothing found before stopping
     "upgrade_total_seconds": 600,   # overall time budget for the upgrade loop
     # Subscription license verification endpoint (sales panel). Leave empty = skip verification (purely local use).
@@ -364,12 +364,6 @@ def _strict_gold(r, g, b):
     return (r > 170) & (g > 120) & (b < 130) & (r > b + 70)
 
 
-def _dim_gold(r, g, b):
-    """Dim warm-gold pixels (outlined tutorial action buttons «روی ... بزنید»,
-    gold text on dark dialog background)."""
-    return (r >= 120) & (r <= 210) & (g >= 95) & (g <= 190) & (b <= 130) & (r > b + 45)
-
-
 def _button_box(img, x0, x1, y0, y1, mask_fn, run_min=40, run_max=170,
                 min_rows=14, gap=8):
     """Finds a SOLID button inside a region: rows whose longest contiguous
@@ -415,68 +409,468 @@ def _button_box(img, x0, x1, y0, y1, mask_fn, run_min=40, run_max=170,
     return best[1], best[2]
 
 
-def _dialog_edame(img):
-    """Bright gold «ادامه» button of the blocking welcome/tutorial dialog
-    (measured: x485-560, y409-445 on the 1280x800 layout). Returns (x, y)/None."""
-    return _button_box(img, 470, 700, 380, 470, _strict_gold, 40, 170, 14)
-
-
-def _tutorial_action(img):
-    """Dim-gold outlined tutorial action button («روی معماری بزنید» etc.).
-    Measured on the real dialog: the button's TOP BORDER is a 122px dim-gold
-    run at y225 (x492-613); fill/text rows are too sparse for long runs, so a
-    single qualifying row is accepted and the click lands 15px below it (inside
-    the button). The dialog's own bottom border is 195+ px wide -> excluded by
-    run_max; the sidebar's 1px gold column -> excluded by run_min.
-    Returns (x, y)/None."""
-    x0, x1, y0, y1 = 460, 680, 185, 285
-    band = img[y0:y1, x0:x1]
-    r, g, b = band[:, :, 0], band[:, :, 1], band[:, :, 2]
-    m = _dim_gold(r, g, b)
-    for yy in range(m.shape[0]):
-        if y0 + yy > 260:
-            break
-        xs = np.nonzero(m[yy])[0]
+def _solid_button_band(img, mask_fn):
+    """Shared scanner for solid tutorial-dialog action buttons: finds bands of
+    >= 15 consecutive rows (y170-790, x470-810) whose widest contiguous mask
+    run is 55-370 px. Samples: gold «ادامه» (~74px x 35 rows at (522,427)/
+    (522,273)), gold «متوجه شدم» (~320px x 43 rows at (640,753)), navy
+    «خواندم» (~320px x 44 rows at (640,524)). Nav-bar icons (~35px) and dialog
+    frame edges (2px) are rejected. Returns (x, y)/None."""
+    r, g, b = img[:, :, 0], img[:, :, 1], img[:, :, 2]
+    m = mask_fn(r, g, b)
+    bands = []
+    for y in range(170, 790):
+        xs = np.nonzero(m[y, 470:810])[0]
         if len(xs) == 0:
             continue
-        splits = np.split(xs, np.nonzero(np.diff(xs) > 4)[0] + 1)
+        splits = np.split(xs, np.nonzero(np.diff(xs) > 6)[0] + 1)
         run = max(splits, key=len)
-        if 35 <= len(run) <= 170:
-            cx = x0 + (int(run[0]) + int(run[-1])) // 2
-            if 480 <= cx <= 650:
-                return (cx, y0 + yy + 15)
-    return None
-
-
-def _highlighted_building(img):
-    """Largest strict-gold cluster on the city map = the tutorial-highlighted
-    building (gold glow + arrow, measured ~x635-726 y339-520). Wide clusters
-    (dialog borders) are rejected. Returns (x, y)/None."""
-    x0, x1, y0, y1 = 500, 860, 290, 540
-    band = img[y0:y1, x0:x1]
-    r, g, b = band[:, :, 0], band[:, :, 1], band[:, :, 2]
-    gold = _strict_gold(r, g, b)
-    ys, xs = np.nonzero(gold)
-    if len(xs) < 400:
+        if 40 <= run[-1] - run[0] <= 370:
+            bands.append((y, 470 + int(run[0]), 470 + int(run[-1])))
+    # stack consecutive rows into bands
+    best = None
+    cur = []
+    for item in bands + [(10 ** 9, 0, 0)]:
+        if cur and item[0] - cur[-1][0] > 2:
+            widths = [b - a for _, a, b in cur]
+            med = sorted(widths)[len(widths) // 2]
+            if len(cur) >= 15 and 55 <= med <= 370:
+                cx = int(np.median([a + b for _, a, b in cur]) / 2)
+                cy = (cur[0][0] + cur[-1][0]) // 2
+                if best is None or len(cur) > best[0]:
+                    best = (len(cur), cx, cy)
+            cur = []
+        if item[0] < 10 ** 9:
+            cur.append(item)
+    if best is None:
         return None
-    boxes = []
+    return (best[1], best[2])
+
+
+def _navy_fill(r, g, b):
+    """Solid dark-navy button fill («خواندم ✓» on announcement panels)."""
+    return (b > r + 25) & (b > 70) & (r < 90) & (g < 110)
+
+
+def _navy_button(img):
+    """«خواندم ✓»-style navy button of a cream announcement dialog
+    (measured rgb(29,57,82), ~320x44 at (640,524)). Dark navy dialog
+    BACKGROUNDS form the same-coloured bands, but they are not surrounded by
+    the cream panel — require a cream strip (>= 30% cream px) just above or
+    below the band. Returns (x, y)/None."""
+    r, g, b = img[:, :, 0], img[:, :, 1], img[:, :, 2]
+    cream = (r > 220) & (g > 190) & (b > 130) & (np.abs(r - g) < 50)
+    m = _navy_fill(r, g, b)
+    bands = []
+    for y in range(170, 790):
+        xs = np.nonzero(m[y, 470:810])[0]
+        if len(xs) == 0:
+            continue
+        splits = np.split(xs, np.nonzero(np.diff(xs) > 6)[0] + 1)
+        run = max(splits, key=len)
+        if 40 <= run[-1] - run[0] <= 370:
+            bands.append((y, 470 + int(run[0]), 470 + int(run[-1])))
+    best = None
+    cur = []
+    for item in bands + [(10 ** 9, 0, 0)]:
+        if cur and item[0] - cur[-1][0] > 2:
+            widths = [b - a for _, a, b in cur]
+            med = sorted(widths)[len(widths) // 2]
+            if len(cur) >= 15 and 55 <= med <= 370:
+                y0, y1 = cur[0][0], cur[-1][0]
+                x0, x1 = cur[0][1], cur[-1][2]
+                ok = False
+                for yy in (y0 - 8, y1 + 8):
+                    if 0 <= yy < img.shape[0]:
+                        strip = cream[yy, max(0, x0):x1]
+                        if strip.size and strip.mean() >= 0.30:
+                            ok = True
+                            break
+                if ok:
+                    cx = int(np.median([a + b for _, a, b in cur]) / 2)
+                    cy = (y0 + y1) // 2
+                    if best is None or len(cur) > best[0]:
+                        best = (len(cur), cx, cy)
+            cur = []
+        if item[0] < 10 ** 9:
+            cur.append(item)
+    if best is None:
+        return None
+    return (best[1], best[2])
+
+
+def _dialog_edame(img):
+    """Bright gold action button of a blocking tutorial dialog. Samples:
+    «ادامه» (522,427)/(522,273) = ~74px solid runs x 35 rows; full-width
+    «متوجه شدم» (640,753) = ~320px solid runs x 43 rows.
+    Returns (x, y)/None."""
+    return _solid_button_band(img, _strict_gold)
+
+
+def _green_target_dot(img):
+    """Small saturated-green circle = the tutorial's tap-target marker on the
+    highlighted building (measured: ~55 px, ~18 px diameter, e.g. (639,446)).
+    The big green «ارتقاء» button is much larger and is rejected by the size
+    limit. Returns (x, y)/None."""
+    r, g, b = img[:, :, 0], img[:, :, 1], img[:, :, 2]
+    m = (g > 100) & (g > r + 30) & (g > b + 30)
+    ys, xs = np.nonzero(m)
+    if len(xs) < 25:
+        return None
+    # 10px grid: the densest cell and its 3x3 neighbourhood = one compact blob
+    cells = {}
     for y, x in zip(ys.tolist(), xs.tolist()):
-        placed = False
-        for bx in boxes:
-            if bx[0] - 14 <= y <= bx[1] + 14 and bx[2] - 14 <= x <= bx[3] + 14:
-                bx[0] = min(bx[0], y); bx[1] = max(bx[1], y)
-                bx[2] = min(bx[2], x); bx[3] = max(bx[3], x); bx[4] += 1
-                placed = True
-                break
-        if not placed:
-            boxes.append([y, y, x, x, 1])
-    big = [bx for bx in boxes if bx[4] >= 400]
-    if not big:
+        key = (y // 10, x // 10)
+        cells.setdefault(key, []).append((y, x))
+    best = max(cells, key=lambda k: len(cells[k]))
+    sel = []
+    for dy in (-1, 0, 1):
+        for dx in (-1, 0, 1):
+            sel.extend(cells.get((best[0] + dy, best[1] + dx), []))
+    if len(sel) < 25:
         return None
-    bx = max(big, key=lambda t: t[4])
-    if (bx[3] - bx[2]) > 220 or (bx[1] - bx[0]) > 260:
-        return None  # a dialog border, not a building glow
-    return (x0 + (bx[2] + bx[3]) // 2, y0 + (bx[0] + bx[1]) // 2)
+    cy = sum(p[0] for p in sel) // len(sel)
+    cx = sum(p[1] for p in sel) // len(sel)
+    # the tap dot is tiny (~55 px); a slice of the big green «ارتقاء» button
+    # has hundreds of green px in the same 40x40 window -> reject it here
+    around = sum(1 for y, x in zip(ys.tolist(), xs.tolist())
+                 if abs(y - cy) <= 20 and abs(x - cx) <= 20)
+    if around > 200:
+        return None
+    return (cx, cy)
+
+
+def _cream_pointer(img):
+    """The tutorial's cream hand pointer (measured ~435 px, solid cream
+    rgb(230-255, 200-240, 150-200), always just above the highlighted element).
+    Dialog avatars / photos contain cream too but form much larger blobs, and
+    dialog-title text has the same colour but sparse strokes — so candidates
+    are scored by blob size proximity to the measured pointer and solidity.
+    Returns (x, y)/None."""
+    r, g, b = img[:, :, 0], img[:, :, 1], img[:, :, 2]
+    m = (r > 220) & (g > 190) & (b > 130) & (np.abs(r - g) < 50)
+    ys, xs = np.nonzero(m)
+    if len(xs) < 120:
+        return None
+    # 30px grid candidates; the pointer lives on the map area
+    cells = {}
+    for y, x in zip(ys.tolist(), xs.tolist()):
+        if y < 50 or y > 700:  # pointers appear from just under the top HUD
+            # (tab rows y~80, reward badge y~160) down to the lower city
+            continue
+        key = (y // 30, x // 30)
+        cells.setdefault(key, []).append((y, x))
+    if not cells:
+        return None
+    best = None  # (|size - 440|, cx, cy, sel)
+    for seed in list(cells.keys()):
+        sel = []
+        for dy in (-1, 0, 1):
+            for dx in (-1, 0, 1):
+                sel.extend(cells.get((seed[0] + dy, seed[1] + dx), []))
+        n = len(sel)
+        if not (280 <= n <= 900):
+            continue  # noise, or a huge cream area (drawer grip 2963px);
+            # hand pointers measure 440-451px (small) and ~800px (large
+            # variant next to sidebar buttons)
+        cx = sum(p[1] for p in sel) // n
+        cy = sum(p[0] for p in sel) // n
+        # the hand is a SOLID blob (45% fill of its 24x24 window); gold dialog
+        # title text is sparse (~12%) -> reject
+        win = 12
+        solid = sum(1 for y, x in sel if abs(y - cy) <= win and abs(x - cx) <= win)
+        if solid < 0.35 * (2 * win) ** 2:
+            continue
+        score = abs(n - 440)
+        if best is None or score < best[0]:
+            best = (score, cx, cy, sel)
+    if best is None:
+        return None
+    return (best[1], best[2])
+
+
+def _tutorial_highlight(img):
+    """What the tutorial hand pointer indicates: a SMALL pale-gold outlined
+    element near the pointer. Measured samples: building outline (187x73+,
+    avg rgb(170,155,103), 137px BELOW the pointer), side handle (43x129,
+    63px below), world-clock badge (90x40, 41px ABOVE the pointer) — the
+    pointer may sit above OR below the target, so both sides are searched
+    and the nearest cluster wins. Big pale-gold rectangles (the tutorial
+    dialog border, 340px wide) are rejected by a size limit, and strict
+    gold sees none of these (b too high), so a pale mask is required.
+    If the winning outline contains a green tap dot, the dot is the target.
+    Returns (x, y)/None."""
+    px = _cream_pointer(img)
+    if not px:
+        return None
+    r, g, b = img[:, :, 0], img[:, :, 1], img[:, :, 2]
+    m = ((r > 140) & (r > b + 40) & (g > 110) & (g < r + 30))
+    ys, xs = np.nonzero(m)
+    if len(xs) < 60:
+        return None
+    # 10px grid clustering with 8-neighbour merging
+    cells = {}
+    for y, x in zip(ys.tolist(), xs.tolist()):
+        cells.setdefault((y // 10, x // 10), []).append((y, x))
+    seen = set()
+    frames = []  # big pale-gold frames (dialog borders) — chrome inside them
+    best = None  # (rank, cx, cy, bbox)
+    for start in cells:
+        if start in seen:
+            continue
+        stack = [start]
+        seen.add(start)
+        comp = []
+        while stack:
+            cur = stack.pop()
+            comp.extend(cells[cur])
+            for dy in (-1, 0, 1):
+                for dx in (-1, 0, 1):
+                    nb = (cur[0] + dy, cur[1] + dx)
+                    if nb in cells and nb not in seen:
+                        seen.add(nb)
+                        stack.append(nb)
+        if len(comp) < 60:
+            continue
+        cy = sum(p[0] for p in comp) / len(comp)
+        cx = sum(p[1] for p in comp) / len(comp)
+        by = [p[0] for p in comp]
+        bx = [p[1] for p in comp]
+        w, h = max(bx) - min(bx), max(by) - min(by)
+        if w > 220 or h > 220:
+            # big frame — remember it: anything drawn INSIDE it (dialog title
+            # text, buttons) is dialog chrome, never the tutorial target
+            if w >= 300 and h >= 100:
+                frames.append((min(bx), min(by), max(bx), max(by)))
+            continue
+        # TEXT (dialog titles, labels) fragments into short letter runs;
+        # real targets (tab underline, outline edges, badges) have at least
+        # one decent horizontal run — require >= 25 px and rank longer runs
+        # first so a nearby title cannot steal the click from the target
+        max_run = 0
+        row_xs = {}
+        for y, x in comp:
+            row_xs.setdefault(y, []).append(x)
+        for xl in row_xs.values():
+            xl = sorted(xl)
+            cur = best_run = 1
+            for i in range(1, len(xl)):
+                cur = cur + 1 if xl[i] - xl[i - 1] <= 6 else 1
+                best_run = max(best_run, cur)
+            max_run = max(max_run, best_run)
+        if max_run < 25:
+            continue
+        dist = abs(cy - px[1]) + abs(cx - px[0])
+        if max(abs(cy - px[1]), abs(cx - px[0])) > 350:
+            continue
+        if any(fx0 <= cx <= fx1 and fy0 <= cy <= fy1
+               for fx0, fy0, fx1, fy1 in frames):
+            continue  # inside a dialog frame = chrome, not the target
+        # a CARD-like hollow gold rectangle (the player card the tutorial
+        # points at from far away: ~128x160 outline) outranks nearer labels
+        card_like = 80 <= w <= 220 and 80 <= h <= 220
+        rank = (0 if card_like else 1, -min(max_run, 200), dist)
+        if best is None or rank < best[0]:
+            best = (rank, int(cx), int(cy), (min(bx), min(by), max(bx), max(by)))
+    if best is None:
+        return None
+    bx0, by0, bx1, by1 = best[3]
+    # The cream hand passes the pale-gold mask and often touches the outline,
+    # merging into the cluster and dragging its centre onto an edge (clock
+    # badge: (653,365) = bottom arc, which the game ignores; only the interior
+    # centre (652,348) reacts). If the pointer touches the bbox, aim at the
+    # centre of the band on the far side of the pointer instead.
+    cx, cy = best[1], best[2]
+    if by0 - 30 <= px[1] <= by1 + 30 and bx0 - 30 <= px[0] <= bx1 + 30:
+        if abs(px[1] - by0) <= abs(px[1] - by1):
+            lo, hi = px[1] + 35, by1      # pointer at the top -> aim low
+        else:
+            lo, hi = by0, px[1] - 35      # pointer at the bottom -> aim high
+        if hi - lo < 20:
+            mid = (by0 + by1) // 2
+            lo, hi = (mid, by1) if px[1] <= mid else (by0, mid)
+        cy = (lo + hi) // 2
+    dot = _green_target_dot(img)
+    if dot:
+        if bx0 - 10 <= dot[0] <= bx1 + 10 and by0 - 10 <= dot[1] <= by1 + 10:
+            return (dot[0], dot[1])
+    return (cx, cy)
+
+
+def _sidebar_button(img):
+    """The highlighted button in the LEFT SIDEBAR (fixed UI strip x~425-505).
+    Sample: «پده‌باتان» slot at (465,370) — cream fill, strict-gold rounded
+    border 81x78, and the cream hand overlapping its bottom edge (which breaks
+    the gold outline into pieces, so generic frame detection fails).
+    Restricted to the sidebar strip; requires the hand just below.
+    Returns (x, y)/None."""
+    r, g, b = img[:, :, 0], img[:, :, 1], img[:, :, 2]
+    gold = _strict_gold(r, g, b)
+    cream = (r > 220) & (g > 190) & (b > 130) & (np.abs(r - g) < 50)
+    ys, xs = np.nonzero(gold[100:440, 415:520])
+    if len(xs) < 300:
+        return None
+    cells = {}
+    for y, x in zip(ys.tolist(), xs.tolist()):
+        key = (y // 20, x // 20)
+        cells.setdefault(key, []).append((y, x))
+    best = max(cells, key=lambda k: len(cells[k]))
+    sel = []
+    for dy in (-2, -1, 0, 1, 2):   # 100px window: the hand breaks the border
+        for dx in (-2, -1, 0, 1, 2):  # outline into pieces up to 15px apart
+            sel.extend(cells.get((best[0] + dy, best[1] + dx), []))
+    if len(sel) < 300:
+        return None
+    by = [p[0] + 100 for p in sel]
+    bx = [p[1] + 415 for p in sel]
+    w, h = max(bx) - min(bx), max(by) - min(by)
+    if not (55 <= w <= 120 and 55 <= h <= 120):
+        return None  # a sidebar ornament icon, not a button outline
+    cy = (min(by) + max(by)) // 2
+    cx = (min(bx) + max(bx)) // 2
+    # the tutorial hand must be right below the button
+    hys, hxs = np.nonzero(cream[cy:cy + 80, max(0, cx - 70):cx + 70])
+    if len(hxs) < 250:
+        return None
+    return (cx, cy)
+
+
+def _blue_active_tab(img):
+    """The ACTIVE tab of a two-tab header («مهاجرت‌ویی» in the profile page:
+    muted blue fill rgb(56,78,93), x644-833 y72-89; the inactive tab is dark
+    rgb(33,31,27)). Scan y50-130 for the densest blue-fill blob; pointers sit
+    right next to it in tutorial steps. Returns (x, y)/None."""
+    r, g, b = img[:, :, 0], img[:, :, 1], img[:, :, 2]
+    m = (b > r + 15) & (b > 70) & (r < 110) & (g > 40)
+    ys, xs = np.nonzero(m[50:130, 425:855])
+    if len(xs) < 120:
+        return None
+    cells = {}
+    for y, x in zip(ys.tolist(), xs.tolist()):
+        key = (y // 10, x // 10)
+        cells.setdefault(key, []).append((y, x))
+    best = max(cells, key=lambda k: len(cells[k]))
+    sel = []
+    for dy in (-1, 0, 1):
+        for dx in (-1, 0, 1):
+            sel.extend(cells.get((best[0] + dy, best[1] + dx), []))
+    if len(sel) < 120:
+        return None
+    cy = 50 + sum(p[0] for p in sel) // len(sel)
+    cx = 425 + sum(p[1] for p in sel) // len(sel)
+    return (cx, cy)
+
+
+def _inactive_tab(img):
+    """The INACTIVE tab of the header tab row. Sample: «مهاجرت‌ویی» — dark
+    fill rgb(33,31,27) with a cream label at (533,86), while the ACTIVE tab
+    «پده‌باتان» is blue-filled at (740,86) and the tutorial hand stands just
+    below the row pointing at the inactive one («روی مهاجرت‌ویی بزنید»).
+    Needs: a blue active tab + the hand near the row; the cream label cluster
+    NOT overlapping the blue fill is the target. Returns (x, y)/None."""
+    blue = _blue_active_tab(img)
+    if not blue:
+        return None
+    px = _cream_pointer(img)
+    if not px or px[1] > 210:  # the hand must stand at the tab row
+        return None
+    r, g, b = img[:, :, 0], img[:, :, 1], img[:, :, 2]
+    m = (b > r + 15) & (b > 70) & (r < 110) & (g > 40)
+    bys, bxs = np.nonzero(m[50:130, 425:855])
+    if len(bxs) == 0:
+        return None
+    bb = (425 + bxs.min(), 50 + bys.min(), 425 + bxs.max(), 50 + bys.max())
+    # the INACTIVE tab's label is dimmer cream rgb(207,193,164) than the
+    # pointer/hand cream rgb(251,229,173) — use a looser mask for it
+    label = ((r > 185) & (g > 160) & (b > 105) & (r > b + 30)
+             & (np.abs(r - g) < 60))
+    ys, xs = np.nonzero(label[55:125, 425:855])
+    if len(xs) < 60:
+        return None
+    cells = {}
+    for y, x in zip(ys.tolist(), xs.tolist()):
+        key = (y // 10, x // 10)
+        cells.setdefault(key, []).append((y, x))
+    seen = set()
+    best = None
+    for start in list(cells.keys()):
+        if start in seen:
+            continue
+        stack = [start]
+        seen.add(start)
+        comp = []
+        while stack:
+            cur = stack.pop()
+            comp.extend(cells[cur])
+            for dy in (-1, 0, 1):
+                for dx in (-1, 0, 1):
+                    nb = (cur[0] + dy, cur[1] + dx)
+                    if nb in cells and nb not in seen:
+                        seen.add(nb)
+                        stack.append(nb)
+        if len(comp) < 60:
+            continue
+        cy = 55 + sum(p[0] for p in comp) // len(comp)
+        cx = 425 + sum(p[1] for p in comp) // len(comp)
+        if bb[0] - 8 <= cx <= bb[2] + 8 and bb[1] - 8 <= cy <= bb[3] + 8:
+            continue  # the active tab's own label
+        if abs(cy - px[1]) > 90:
+            continue
+        if best is None or len(comp) > best[0]:
+            best = (len(comp), cx, cy)
+    if best is None:
+        return None
+    return (best[1], best[2])
+
+
+def _gold_frame(img):
+    """Hollow bright-gold rectangle = a highlighted CARD. Sample: the player
+    card in the «تدبیر» panel — 129x166 strict-gold outline (625 px) with an
+    empty interior; dense panels merge everything under the pale mask, so the
+    strict mask with 6px cells is used here. Returns (x, y)/None."""
+    r, g, b = img[:, :, 0], img[:, :, 1], img[:, :, 2]
+    m = _strict_gold(r, g, b)
+    ys, xs = np.nonzero(m)
+    if len(xs) < 300:
+        return None
+    cells = {}
+    for y, x in zip(ys.tolist(), xs.tolist()):
+        cells.setdefault((y // 6, x // 6), []).append((y, x))
+    seen = set()
+    best = None
+    for start in list(cells.keys()):
+        if start in seen:
+            continue
+        stack = [start]
+        seen.add(start)
+        comp = []
+        while stack:
+            cur = stack.pop()
+            comp.extend(cells[cur])
+            for dy in (-1, 0, 1):
+                for dx in (-1, 0, 1):
+                    nb = (cur[0] + dy, cur[1] + dx)
+                    if nb in cells and nb not in seen:
+                        seen.add(nb)
+                        stack.append(nb)
+        if len(comp) < 300:
+            continue
+        by = [p[0] for p in comp]
+        bx = [p[1] for p in comp]
+        w, h = max(bx) - min(bx), max(by) - min(by)
+        if not (70 <= w <= 220 and 70 <= h <= 220):
+            continue
+        x0, x1 = min(bx) + w // 4, max(bx) - w // 4
+        y0, y1 = min(by) + h // 4, max(by) - h // 4
+        inner = sum(1 for y, x in comp if x0 <= x <= x1 and y0 <= y <= y1)
+        if inner / len(comp) > 0.45:
+            continue  # solid blob, not a hollow frame
+        if best is None or len(comp) > best[0]:
+            best = (len(comp), (min(bx) + max(bx)) // 2,
+                    (min(by) + max(by)) // 2)
+    if best is None:
+        return None
+    return (best[1], best[2])
 
 
 def _green_upgrade_button(img):
@@ -508,19 +902,28 @@ def run_upgrade_loop(page, cfg: dict, debug: bool = False) -> int:
     opportunities until nothing is found (or a budget is exhausted):
 
         1. GREEN «ارتقاء» button inside an open building panel  -> click = upgrade
-        2. if a panel is open but has no green button -> close it (✕)
-        3. bright-gold «ادامه» button of a blocking dialog (خیرم باشید!)
-        4. dim-gold tutorial action button («روی ... بزنید»)    -> marks a building
-        5. gold-glow highlighted building on the city map       -> opens its panel
+        2. tutorial highlight (cream hand pointer + pale-gold outline / green
+           tap dot on the city map)                              -> click it
+        3. bright-gold «ادامه» button of a blocking dialog
+        4. a panel that was opened but offers no green button    -> close (✕)
+
+    ANTI-STALL: after every click the screen is compared with the previous
+    shot. If a detector's clicks twice in a row change nothing (an inert
+    label, a misplaced hit), that detector is retired for the rest of the
+    session, so the loop can never freeze clicking the same dead spot.
 
     Returns the number of upgrades started.
     """
-    rounds = int(cfg.get("upgrade_rounds", 15))
+    rounds = int(cfg.get("upgrade_rounds", 25))
     idle_limit = int(cfg.get("upgrade_idle_rounds", 3))
     budget = int(cfg.get("upgrade_total_seconds", 600))
     started = 0
     idle = 0
     maybe_panel = False  # a building panel was opened recently and may still be open
+    blind = {}           # detector name -> consecutive zero-effect clicks
+    blind_limit = 2
+    prev_img = None
+    last_detector = None
     t0 = time.time()
     log("Upgrade automation (ارتقا) started ...")
     for rnd in range(rounds):
@@ -528,21 +931,95 @@ def run_upgrade_loop(page, cfg: dict, debug: bool = False) -> int:
             log("Upgrade automation: time budget reached.")
             break
         img = grab(page)
+        if debug:
+            shot(page, f"dbg_loop_{rnd:02d}")
+        # anti-stall bookkeeping: did the last click change the screen?
+        if prev_img is not None and last_detector is not None:
+            if screen_diff(img, prev_img) < 1.0:
+                blind[last_detector] = blind.get(last_detector, 0) + 1
+                if blind[last_detector] >= blind_limit:
+                    log(f"Upgrade round {rnd + 1}: «{last_detector}» clicks change nothing — skipping it from now on.")
+            else:
+                blind.pop(last_detector, None)
+        prev_img = img
+
+        def retired(name):
+            return blind.get(name, 0) >= blind_limit
+
         # 1) GREEN «ارتقاء» button in an open building panel
-        c = _green_upgrade_button(img)
+        c = None if retired("upgrade") else _green_upgrade_button(img)
         if c:
             log(f"Upgrade round {rnd + 1}: «ارتقاء» button at {c} — clicking.")
             page.mouse.click(*c)
             started += 1
+            last_detector = "upgrade"
             time.sleep(4.0)
             shot(page, f"20_upgrade_{started}")
             maybe_panel = True   # the panel may stay open (timer / next level)
             idle = 0
             continue
-        # 2) a panel seems open but offers no (affordable) upgrade -> close it
-        if maybe_panel:
+        # 2) hollow gold frame = a highlighted card (e.g. the player card)
+        c = None if retired("frame") else _gold_frame(img)
+        if c:
+            log(f"Upgrade round {rnd + 1}: highlighted card frame at {c} — clicking.")
+            page.mouse.click(*c)
+            last_detector = "frame"
+            time.sleep(4.5)
+            maybe_panel = True
+            idle = 0
+            continue
+        # 2b) tutorial highlight: hand pointer + pale-gold outline / green dot
+        c = None if retired("highlight") else _tutorial_highlight(img)
+        if c:
+            log(f"Upgrade round {rnd + 1}: tutorial-highlighted target at {c} — clicking.")
+            page.mouse.click(*c)
+            last_detector = "highlight"
+            time.sleep(4.5)
+            maybe_panel = True   # this usually opens the building's panel
+            idle = 0
+            continue
+        # 2c) the INACTIVE tab of a header tab row (hand just below the row)
+        c = None if retired("tab") else _inactive_tab(img)
+        if c:
+            log(f"Upgrade round {rnd + 1}: inactive tab at {c} — clicking.")
+            page.mouse.click(*c)
+            last_detector = "tab"
+            time.sleep(4.5)
+            idle = 0
+            continue
+        # 2d) highlighted button in the left sidebar strip
+        c = None if retired("sidebar") else _sidebar_button(img)
+        if c:
+            log(f"Upgrade round {rnd + 1}: sidebar button at {c} — clicking.")
+            page.mouse.click(*c)
+            last_detector = "sidebar"
+            time.sleep(4.5)
+            maybe_panel = True
+            idle = 0
+            continue
+        # 3) bright-gold «ادامه» button of a blocking dialog
+        c = None if retired("dialog") else _dialog_edame(img)
+        if c:
+            log(f"Upgrade round {rnd + 1}: dialog «ادامه» button at {c} — clicking.")
+            page.mouse.click(*c)
+            last_detector = "dialog"
+            time.sleep(2.5)
+            idle = 0
+            continue
+        # 3b) navy «خواندم» button of a cream announcement dialog
+        c = None if retired("navy") else _navy_button(img)
+        if c:
+            log(f"Upgrade round {rnd + 1}: announcement «خواندم» button at {c} — clicking.")
+            page.mouse.click(*c)
+            last_detector = "navy"
+            time.sleep(2.5)
+            idle = 0
+            continue
+        # 4) a panel that was opened but offers no green button -> close it
+        if maybe_panel and not retired("close"):
             log(f"Upgrade round {rnd + 1}: panel open without an upgrade button — closing (✕).")
             page.mouse.click(*PANEL_CLOSE_XY)
+            last_detector = "close"
             time.sleep(2.0)
             maybe_panel = False
             idle += 1
@@ -550,37 +1027,12 @@ def run_upgrade_loop(page, cfg: dict, debug: bool = False) -> int:
                 log("Upgrade automation: no more upgrade opportunities found.")
                 break
             continue
-        # 3) bright-gold «ادامه» button of a blocking dialog
-        c = _dialog_edame(img)
-        if c:
-            log(f"Upgrade round {rnd + 1}: dialog «ادامه» button at {c} — clicking.")
-            page.mouse.click(*c)
-            time.sleep(2.5)
-            idle = 0
-            continue
-        # 4) dim-gold tutorial action button («روی ... بزنید»)
-        c = _tutorial_action(img)
-        if c:
-            log(f"Upgrade round {rnd + 1}: tutorial action button at {c} — clicking.")
-            page.mouse.click(*c)
-            time.sleep(3.0)
-            idle = 0
-            continue
-        # 5) gold-glow highlighted building on the map
-        c = _highlighted_building(img)
-        if c:
-            log(f"Upgrade round {rnd + 1}: highlighted building at {c} — clicking.")
-            page.mouse.click(*c)
-            time.sleep(3.0)
-            maybe_panel = True   # this opens the building's panel
-            idle = 0
-            continue
-        # 6) nothing found
+        # 5) nothing found
         idle += 1
         if idle >= idle_limit:
             log("Upgrade automation: no more upgrade opportunities found.")
             break
-        time.sleep(2.0)
+        time.sleep(4.0)  # the game often needs seconds to process (claim spinners)
     log(f"Upgrade automation finished — {started} upgrade(s) started.")
     return started
 
